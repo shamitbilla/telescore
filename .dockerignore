@@ -1,0 +1,22 @@
+# Keep the build context small and secret-free.
+.git
+.venv
+.env
+.env.*
+!.env.example
+.claude
+CLAUDE.md
+data
+sandbox
+tests
+docs
+scripts
+**/__pycache__
+**/*.pyc
+*.egg-info
+.pytest_cache
+build
+web/node_modules
+web/dist
+*.pdf
+*:Zone.Identifier

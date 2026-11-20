@@ -7,7 +7,10 @@ and students exactly where marks were lost and what to do next.
 Prototype scope: **JEE Main Physics**. Built on Google Cloud (Cloud Run, Firestore) with Google
 Gemini via the `google-genai` SDK.
 
-> Status: backend foundation with Firestore and Cloud Storage (Phase 2B). Frontend and deploy come next.
+**Live:** https://telescore-437523226726.asia-south1.run.app
+
+> Status: Phase 3. Teacher blueprint and paper making, student phone test, one Cloud Run service.
+> Analyzer and Report Writer come next.
 
 ## Pipeline
 
@@ -29,7 +32,8 @@ src/telescore/
   core/      domain models, syllabus (U1-U20), config, GeminiClient
   engine/    business logic, no HTTP: blueprint_view, paper_maker, test_runner
   storage/   Store interface (InMemoryStore, FirestoreStore) and data file loaders
-  api/       FastAPI app: thin routes that call engine
+  api/       FastAPI app: thin routes that call engine; also serves the built frontend
+web/         React + TypeScript + Vite + Tailwind; KaTeX for maths, built into web/dist
 scripts/     seed_reference_data.py: data files -> Firestore + Cloud Storage
 tests/       pytest, mirrors src; tests/fixtures has synthetic data in the real formats
 data/        local only, gitignored: question_bank_clean.json, blueprint.json, diagrams/
@@ -48,6 +52,8 @@ The app reads questions and the active blueprint once at startup and caches them
 
 ## Run locally
 
+Backend:
+
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
 .venv/bin/pytest                                     # all tests
@@ -61,7 +67,44 @@ TELESCORE_STORE=firestore TELESCORE_DIAGRAMS=gcs GOOGLE_CLOUD_PROJECT=telescore-
   .venv/bin/uvicorn --factory telescore.api.app:create_app
 ```
 
+Frontend (Node 22):
+
+```bash
+cd web && npm install
+npm run dev        # http://localhost:5173, proxies /api to the backend on :8000
+npm run build      # type-checks, then writes web/dist
+```
+
+After `npm run build`, the backend serves the app itself at http://localhost:8000 (`/`, `/teacher`,
+`/p/{paper_id}`, `/blueprint`); any path outside `/api` falls back to `index.html`.
+
 Configuration is env vars only; see `.env.example`. Secrets are never in the repo.
+
+## Pages
+
+| Path | Who | What |
+|---|---|---|
+| `/` | everyone | pitch and three ways in: Teacher, Student demo, How the blueprint is made |
+| `/teacher` | teacher (laptop) | blueprint as chapter cards, tick taught chapters, pick 1-10 questions, make a paper, QR code and link |
+| `/p/{paper_id}` | student (phone) | nickname, one question per screen, timer, saved on the phone and synced as they go, submit |
+| `/blueprint` | everyone | how the blueprint is made (placeholder for now) |
+
+## Deploy
+
+One container image (`Dockerfile`, multi-stage: Node builds `web/`, then a slim Python image serves
+the API and `web/dist`). Cloud Build builds it from source; no local Docker needed.
+
+```bash
+gcloud run deploy telescore \
+  --source . --region asia-south1 \
+  --service-account telescore-run@telescore-buildathon.iam.gserviceaccount.com \
+  --set-secrets GEMINI_API_KEY=gemini-api-key:latest \
+  --set-env-vars GEMINI_BACKEND=api_key,TELESCORE_STORE=firestore,TELESCORE_DIAGRAMS=gcs,TELESCORE_DIAGRAMS_BUCKET=telescore-diagrams-buildathon,GOOGLE_CLOUD_PROJECT=telescore-buildathon \
+  --allow-unauthenticated
+```
+
+The `telescore-run` service account has `roles/datastore.user` (Firestore), `roles/storage.objectViewer`
+on the diagrams bucket, and `roles/secretmanager.secretAccessor` on `gemini-api-key` only.
 
 ## API
 
