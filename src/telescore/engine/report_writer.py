@@ -213,10 +213,10 @@ def gemini_rewrite(
                 timeout_s=time_limit_s,
             )
         except (GeminiUnavailableError, GeminiRequestError) as exc:
-            logger.warning("%s report: Gemini unavailable or refused (%s); keeping rule-based report", label, exc)
+            logger.info("%s report: Gemini unavailable or refused (%s); keeping rule-based report", label, exc)
             return None
         except GeminiError as exc:
-            logger.warning("%s report: rewrite %d unusable (%s)", label, attempt, exc)
+            logger.info("%s report: rewrite %d unusable (%s)", label, attempt, exc)
             rejected = ["the reply was not valid JSON with a headline and exactly 3 actions"]
             continue
         rejected = problems(draft, rules.facts) + length_problems(draft) + order_problems(draft, rules.draft, rules.facts)
@@ -227,7 +227,7 @@ def gemini_rewrite(
             path = ReportPath.GEMINI if attempt == 1 else ReportPath.GEMINI_RETRY
             logger.info("%s report: path=%s", label, path.value)
             return WrittenReport(draft=draft, content=content, facts=rules.facts, path=path)
-        logger.warning("%s report: rewrite %d rejected: %s", label, attempt, "; ".join(rejected))
+        logger.info("%s report: rewrite %d rejected: %s", label, attempt, "; ".join(rejected))
     logger.info("%s report: Gemini rejected twice; keeping rule-based report", label)
     return None
 

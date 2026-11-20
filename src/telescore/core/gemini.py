@@ -155,23 +155,23 @@ class GeminiClient:
                 except errors.APIError as exc:
                     if level in THINKING_FALLBACK and exc.code == 400 and "thinking" in str(exc).lower():
                         fallback = THINKING_FALLBACK[level]
-                        logger.warning("Gemini %s rejected thinking level %s; using %s", model, level.value, fallback.value)
+                        logger.info("Gemini %s rejected thinking level %s; using %s", model, level.value, fallback.value)
                         self._thinking_override[(model, level)] = fallback
                         level = fallback
                         continue  # same attempt number, new level
                     if exc.code not in RETRYABLE_STATUS_CODES:
                         raise GeminiRequestError(f"{model} returned {exc.code}: {exc}") from exc
                     last_error = exc
-                    logger.warning("Gemini %s returned %s (attempt %d)", model, exc.code, attempt + 1)
+                    logger.info("Gemini %s returned %s (attempt %d)", model, exc.code, attempt + 1)
                 except httpx.TimeoutException as exc:
                     last_error = exc
-                    logger.warning("Gemini %s timed out (attempt %d)", model, attempt + 1)
+                    logger.info("Gemini %s timed out (attempt %d)", model, attempt + 1)
                 attempt += 1
                 if self._out_of_time(deadline):
                     raise GeminiUnavailableError(f"time limit reached; last error: {last_error}")
                 if attempt < self._max_attempts:
                     self._sleep(backoff_delay(attempt - 1, self._rng))
-            logger.warning("Gemini %s exhausted retries; trying next model", model)
+            logger.info("Gemini %s exhausted retries; trying next model", model)
         raise GeminiUnavailableError(f"all models failed: {', '.join(self._models)}; last error: {last_error}")
 
     def _out_of_time(self, deadline: float | None) -> bool:
