@@ -138,14 +138,8 @@ def test_sentences_are_plain_two_or_three_lines_without_counts_or_ranges(page) -
 
 def test_page_text(page, blueprint: Blueprint) -> None:  # type: ignore[no-untyped-def]
     assert page.heading == "JEE Main 2026 January (fixture) · Physics · 25 questions, as we expect them"
-    assert len(page.how_we_made_this) == 3 and page.footnote == "More past papers will make this sharper."
-    assert "half a question" in page.how_we_made_this[2] and "naive guess" in page.how_we_made_this[2]
-
-
-def test_validation_line_is_honest_when_the_model_is_not_better(blueprint: Blueprint) -> None:
-    worse = blueprint.model_copy(update={"validation": blueprint.validation.model_copy(update={"avg_error_questions_per_chapter": 0.9, "baseline_error": 0.6})})
-    line = build_blueprint_map(worse, build_blueprint_view(worse)).how_we_made_this[2]
-    assert "naive guess" not in line and "0.9" in line
+    assert len(page.how_we_made_this) == 2 and page.footnote == "More past papers will make this sharper."
+    assert "naive guess" not in " ".join(page.how_we_made_this)
 
 
 def test_questions_label() -> None:

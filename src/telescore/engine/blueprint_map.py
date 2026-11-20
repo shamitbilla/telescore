@@ -11,7 +11,7 @@ Layout is computed here, not in the browser, so it is unit-tested:
 
 Question counts are rounded per block with the same largest-remainder rule as the teacher view, so
 the blocks on the page add up to the paper's total (25) and match the areas. A tap on a block shows 2 or 3 plain sentences; no raw
-counts and no ranges. "How we made this" is built from the blueprint's own backtest numbers.
+counts and no ranges. "How we made this" is two short lines.
 
 Pure functions, no I/O.
 """
@@ -175,15 +175,6 @@ def _others_sentences(members: list[ChapterView], total: int) -> list[str]:
     ]
 
 
-def _validation_line(blueprint: Blueprint) -> str:
-    """The backtest result in one plain line, from the blueprint's own numbers (never overstated)."""
-    v = blueprint.validation
-    error = v.avg_error_questions_per_chapter
-    size = "about half a question" if 0.45 <= error < 0.55 else f"about {error:.1f} questions"
-    line = f"Tested on the 2025 papers: average error {size} per chapter"
-    return line + (", better than a naive guess." if error < v.baseline_error else ".")
-
-
 def build_blueprint_map(blueprint: Blueprint, view: BlueprintView) -> BlueprintMap:
     """Lay out the blueprint as an exam-paper treemap, with the text for every block."""
     forecasts: dict[str, ChapterForecast] = {c.unit_id: c for c in blueprint.chapters}
@@ -228,7 +219,6 @@ def build_blueprint_map(blueprint: Blueprint, view: BlueprintView) -> BlueprintM
         how_we_made_this=[
             "Past papers are read and tagged, question by question.",
             "The chapter mix is modelled and updated every season.",
-            _validation_line(blueprint),
         ],
         footnote="More past papers will make this sharper.",
     )
