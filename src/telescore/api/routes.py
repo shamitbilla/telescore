@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from telescore.core.errors import ConflictError, NotFoundError
 from telescore.core.models import Language, Paper, QuestionType, Report, ReportContent, ReportPath, UpgradeStatus
 from telescore.engine.analyzer import ClassMetrics, StudentMetrics
+from telescore.engine.blueprint_map import BlueprintMap
 from telescore.engine.blueprint_view import BlueprintView
 from telescore.engine.insights import ClassInsights, StudentInsights, class_insights, student_insights
 from telescore.engine.paper_maker import DEFAULT_CLASS_ID, DEFAULT_QUESTION_COUNT, MAX_QUESTION_COUNT, make_paper
@@ -183,6 +184,12 @@ def health(state: State) -> HealthResponse:
 def get_blueprint(state: State) -> BlueprintView:
     """The teacher view of the blueprint (no internal range or validation fields)."""
     return state.blueprint_view
+
+
+@router.get("/blueprint/map")
+def get_blueprint_map(state: State) -> BlueprintMap:
+    """The /blueprint page: a treemap of chapters by expected share of the paper, with the text for each block."""
+    return state.blueprint_map
 
 
 @router.post("/papers", status_code=status.HTTP_201_CREATED)

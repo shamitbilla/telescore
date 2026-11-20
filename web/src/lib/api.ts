@@ -331,6 +331,7 @@ async function request<T>(method: string, path: string, body?: unknown, keepaliv
 
 export const api = {
   blueprint: () => request<BlueprintView>("GET", "/api/blueprint"),
+  blueprintMap: () => request<BlueprintMap>("GET", "/api/blueprint/map"),
   makePaper: (unit_ids: string[], n: number, class_id?: string) =>
     request<PaperCreated>("POST", "/api/papers", class_id ? { unit_ids, n, class_id } : { unit_ids, n }),
   paper: (paperId: string) => request<StudentPaper>("GET", `/api/papers/${encodeURIComponent(paperId)}`),
@@ -350,3 +351,26 @@ export const api = {
     request<StudentReport>("GET", `/api/attempts/${encodeURIComponent(attemptId)}/report?lang=${lang}`),
   results: (paperId: string) => request<PaperResults>("GET", `/api/papers/${encodeURIComponent(paperId)}/results`),
 };
+
+// --------------------------------------------------------------------------- blueprint page
+// Mirrors engine/blueprint_map.py.
+
+export interface MapTile {
+  id: string;
+  name: string;
+  group: string;
+  rect: { x: number; y: number; w: number; h: number };
+  questions: number;
+  label: string;
+  order: number;
+  sentences: string[];
+}
+
+export interface BlueprintMap {
+  heading: string;
+  area_height_ratio: number;
+  groups: Record<string, string>;
+  tiles: MapTile[];
+  how_we_made_this: string[];
+  footnote: string;
+}

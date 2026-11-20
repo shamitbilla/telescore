@@ -117,3 +117,11 @@ def test_paper_never_fails_when_class_runs_out(client: TestClient) -> None:
 def test_startup_fails_without_reference_data(settings: Settings) -> None:
     with pytest.raises(DataFileError, match="seed_reference_data"):
         create_app(settings=replace(settings, store_backend=StoreBackend.FIRESTORE), store=InMemoryStore())
+
+
+def test_blueprint_map_endpoint(client) -> None:  # type: ignore[no-untyped-def]
+    body = client.get("/api/blueprint/map").json()
+    assert body["heading"].endswith("25 questions, as we expect them")
+    assert sum(t["questions"] for t in body["tiles"]) == 25
+    assert all(set(t["rect"]) == {"x", "y", "w", "h"} and t["sentences"] for t in body["tiles"])
+    assert "avg_error" not in str(body) and "range" not in body
