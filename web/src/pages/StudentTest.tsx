@@ -1,7 +1,7 @@
 /**
  * "/p/:paperId": the student's test on a phone.
  *
- * Flow: nickname -> one question per screen -> confirm -> submitted.
+ * Flow: nickname -> one question per screen -> confirm -> report (polled until ready).
  * Time per question counts only while the page is visible. Every change is kept in
  * localStorage at once and synced to the API every few seconds, on every move between
  * questions, and when the page is hidden. The API save is idempotent, so resending is safe.
@@ -12,6 +12,7 @@ import { ApiError, api, type StudentPaper, type StudentQuestion } from "../lib/a
 import { MathText } from "../lib/MathText";
 import { plainMath } from "../lib/plainText";
 import { PhoneFrame } from "../components/PhoneFrame";
+import { StudentReportView } from "../components/StudentReportView";
 import { Button, ErrorBox, Loading } from "../components/ui";
 import {
   emptyQuestion,
@@ -54,7 +55,7 @@ export function StudentTest() {
   if (loadError) body = <div className="p-5"><ErrorBox>{loadError}</ErrorBox></div>;
   else if (!paper) body = <Loading label="Loading your test" />;
   else if (!state) body = <NicknameScreen paper={paper} onStarted={setState} />;
-  else if (state.submitted) body = <SubmittedScreen paper={paper} state={state} />;
+  else if (state.submitted) body = <StudentReportView paper={paper} attemptId={state.attemptId} nickname={state.nickname} />;
   else body = <TestScreen paper={paper} state={state} setState={setState} />;
 
   return <PhoneFrame>{body}</PhoneFrame>;
@@ -544,24 +545,6 @@ function ConfirmSubmit({
           </Button>
         </div>
       </div>
-    </div>
-  );
-}
-
-// --------------------------------------------------------------------------- submitted
-
-function SubmittedScreen({ paper, state }: { paper: StudentPaper; state: TestState }) {
-  const answered = paper.questions.filter((q) => state.responses[q.question_id]?.answer != null).length;
-  return (
-    <div className="flex flex-1 flex-col items-center justify-center p-8 text-center" role="status">
-      <div className="flex h-20 w-20 items-center justify-center rounded-full bg-good-soft text-4xl text-good" aria-hidden="true">
-        ✓
-      </div>
-      <h1 className="mt-6 text-3xl font-bold">Submitted.</h1>
-      <p className="mt-2 text-lg">Your report is being prepared.</p>
-      <p className="mt-6 text-muted">
-        {state.nickname}, you answered {answered} of {paper.total_questions} questions.
-      </p>
     </div>
   );
 }

@@ -7,7 +7,7 @@ Layout:
     papers/{paper_id}
     attempts/{attempt_id}
     attempts/{attempt_id}/responses/{question_id}   (doc id makes saves idempotent)
-    reports/{report_id}
+    reports/{report_id}                             (report_id = {kind}-{subject_id}-{lang})
 """
 
 from collections.abc import Sequence
@@ -133,9 +133,14 @@ class FirestoreStore(Store):
         """Insert or overwrite a report by report_id."""
         self._db.collection(REPORTS).document(report.report_id).set(_to_doc(report))
 
-    def list_reports(self, attempt_id: str) -> list[Report]:
-        """Return every report written for an attempt, oldest first."""
-        query = self._db.collection(REPORTS).where(filter=firestore.FieldFilter("attempt_id", "==", attempt_id))
+    def get_report(self, report_id: str) -> Report | None:
+        """Return the report, or None."""
+        snapshot = self._db.collection(REPORTS).document(report_id).get()
+        return _from_doc(Report, snapshot) if snapshot.exists else None
+
+    def list_reports(self, subject_id: str) -> list[Report]:
+        """Return every report about an attempt or paper, oldest first."""
+        query = self._db.collection(REPORTS).where(filter=firestore.FieldFilter("subject_id", "==", subject_id))
         return sorted((_from_doc(Report, s) for s in query.stream()), key=lambda r: r.created_at)
 
     def _responses(self, attempt_id: str) -> firestore.CollectionReference:

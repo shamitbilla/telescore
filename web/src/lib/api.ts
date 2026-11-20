@@ -89,6 +89,155 @@ export interface ResponseInput {
   answer_changes: number;
 }
 
+// --------------------------------------------------------------------------- reports
+// Mirror engine/analyzer.py (StudentMetrics, ClassMetrics) and api/routes.py.
+
+export type Lang = "en" | "mr";
+export type Outcome = "correct" | "wrong" | "skipped";
+export type ReportPath = "gemini" | "gemini_retry" | "template" | "translated";
+
+export interface ReportContent {
+  headline: string;
+  actions: string[];
+  chapters: { name: string; line: string }[];
+}
+
+export interface QuestionResult {
+  position: number;
+  question_id: string;
+  unit_id: string;
+  chapter: string;
+  topic: string;
+  type: QuestionType;
+  answer: string | null;
+  correct_answer: string;
+  outcome: Outcome;
+  marks: number;
+  marks_lost: number;
+  time_s: number;
+  answer_changes: number;
+  rapid_guess: boolean;
+  rapid_threshold_s: number;
+}
+
+export interface ChapterResult {
+  unit_id: string;
+  chapter: string;
+  questions: number;
+  correct: number;
+  wrong: number;
+  skipped: number;
+  marks: number;
+  marks_lost: number;
+  accuracy_percent: number;
+}
+
+export interface StudentMetrics {
+  attempt_id: string;
+  paper_id: string;
+  questions: number;
+  answered: number;
+  correct: number;
+  wrong: number;
+  skipped: number;
+  score: number;
+  max_score: number;
+  accuracy_percent: number;
+  marks_lost: number;
+  total_time_s: number;
+  answer_changes: number;
+  questions_changed: number;
+  chapters: ChapterResult[];
+  fix_first: { unit_id: string; chapter: string; marks_lost: number; share_of_next_paper_percent: number }[];
+  guessing: { rapid_guesses: number; rapid_guesses_wrong: number; flag_at: number; flagged: boolean; rule: string };
+  rushing: {
+    checked: boolean;
+    flagged: boolean;
+    last_questions: number;
+    early_mean_time_s: number;
+    last_mean_time_s: number;
+    early_accuracy_percent: number;
+    last_accuracy_percent: number;
+  };
+  predicted: { low: number; high: number; median: number; max_score: number } | null;
+  question_results: QuestionResult[];
+}
+
+export interface StudentReport {
+  status: "pending" | "ready";
+  attempt_id: string;
+  lang: Lang;
+  requested_lang: Lang;
+  notice: string | null;
+  path: ReportPath | null;
+  metrics: StudentMetrics | null;
+  report: ReportContent | null;
+}
+
+export interface ClassStudent {
+  number: number;
+  label: string;
+  attempt_id: string;
+  nickname: string;
+  score: number;
+  correct: number;
+  wrong: number;
+  skipped: number;
+  accuracy_percent: number;
+  rapid_guesses: number;
+  rapid_guesses_wrong: number;
+  guessing_flagged: boolean;
+  rushing_flagged: boolean;
+}
+
+export interface ClassChapter {
+  unit_id: string;
+  chapter: string;
+  questions_in_paper: number;
+  class_accuracy_percent: number;
+  marks_lost_total: number;
+  share_of_next_paper_percent: number;
+  cells: { correct: number; questions: number; accuracy_percent: number | null }[];
+}
+
+export interface ClassMetrics {
+  paper_id: string;
+  submissions: number;
+  questions: number;
+  max_score: number;
+  mean_score: number;
+  class_accuracy_percent: number;
+  chapters: ClassChapter[];
+  students: ClassStudent[];
+  reteach: {
+    unit_id: string;
+    chapter: string;
+    marks_lost_total: number;
+    class_accuracy_percent: number;
+    share_of_next_paper_percent: number;
+  } | null;
+  guessers: string[];
+  rushers: string[];
+}
+
+export interface ClassReport {
+  paper_id: string;
+  path: ReportPath;
+  submissions: number;
+  report: ReportContent;
+  metrics: ClassMetrics;
+}
+
+export interface PaperResults {
+  paper_id: string;
+  submissions: number;
+  in_progress: number;
+  students: { label: string; nickname: string; attempt_id: string; score: number }[];
+  metrics: ClassMetrics;
+  class_report: ClassReport | null;
+  class_report_is_current: boolean;
+}
+
 /** An API error with the HTTP status and the server's message. */
 export class ApiError extends Error {
   constructor(
@@ -136,4 +285,8 @@ export const api = {
     }, true),
   submit: (attemptId: string) =>
     request<{ answered: number; total_questions: number }>("POST", `/api/attempts/${encodeURIComponent(attemptId)}/submit`),
+  studentReport: (attemptId: string, lang: Lang) =>
+    request<StudentReport>("GET", `/api/attempts/${encodeURIComponent(attemptId)}/report?lang=${lang}`),
+  results: (paperId: string) => request<PaperResults>("GET", `/api/papers/${encodeURIComponent(paperId)}/results`),
+  classReport: (paperId: string) => request<ClassReport>("POST", `/api/papers/${encodeURIComponent(paperId)}/report`),
 };

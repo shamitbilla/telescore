@@ -1,11 +1,20 @@
-/** Shown after "Make paper": QR code and link for students, plus any teacher notes. */
+/** A paper's QR code and link for students, plus any teacher notes. Live results go underneath it. */
 import { QRCodeSVG } from "qrcode.react";
 import { useState } from "react";
-import type { PaperCreated } from "../lib/api";
+import { Link } from "react-router";
 import { Button } from "./ui";
 
-export function PaperReady({ made, onClose }: { made: PaperCreated; onClose: () => void }) {
-  const url = `${window.location.origin}${made.student_url}`;
+export interface PaperReadyProps {
+  paperId: string;
+  questionCount: number;
+  notes?: string[];
+  /** Shown as a Close button when given. */
+  onClose?: () => void;
+}
+
+export function PaperReady({ paperId, questionCount, notes = [], onClose }: PaperReadyProps) {
+  const studentPath = `/p/${encodeURIComponent(paperId)}`;
+  const url = `${window.location.origin}${studentPath}`;
   const [copied, setCopied] = useState(false);
 
   async function copy() {
@@ -22,11 +31,13 @@ export function PaperReady({ made, onClose }: { made: PaperCreated; onClose: () 
     <section aria-labelledby="paper-ready" className="rounded-2xl border-2 border-brand bg-white p-5 shadow-sm">
       <div className="flex items-start justify-between gap-4">
         <h2 id="paper-ready" className="text-2xl font-bold text-brand">
-          Paper ready: {made.paper.question_ids.length} questions
+          Paper ready: {questionCount} {questionCount === 1 ? "question" : "questions"}
         </h2>
-        <Button variant="ghost" onClick={onClose}>
-          Close
-        </Button>
+        {onClose && (
+          <Button variant="ghost" onClick={onClose}>
+            Close
+          </Button>
+        )}
       </div>
       <p className="mt-1 text-muted">Students scan this code or open the link on their phones.</p>
       <div className="mt-5 flex flex-col items-center gap-5 md:flex-row md:items-start">
@@ -50,15 +61,20 @@ export function PaperReady({ made, onClose }: { made: PaperCreated; onClose: () 
                 {copied ? "Copied" : "Copy"}
               </Button>
             </div>
-            <a href={made.student_url} target="_blank" rel="noreferrer" className="mt-2 inline-block font-semibold text-brand underline underline-offset-4">
-              Open the test in a new tab
-            </a>
+            <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1">
+              <a href={studentPath} target="_blank" rel="noreferrer" className="inline-block font-semibold text-brand underline underline-offset-4">
+                Open the test in a new tab
+              </a>
+              <Link to={`/teacher/papers/${encodeURIComponent(paperId)}`} className="inline-block font-semibold text-brand underline underline-offset-4">
+                This paper's results page
+              </Link>
+            </div>
           </div>
-          {made.paper.notes.length > 0 && (
+          {notes.length > 0 && (
             <div className="rounded-xl bg-warn-soft p-4 text-warn">
               <h3 className="font-semibold">Note</h3>
               <ul className="mt-1 list-disc space-y-1 pl-5">
-                {made.paper.notes.map((n) => (
+                {notes.map((n) => (
                   <li key={n}>{n}</li>
                 ))}
               </ul>

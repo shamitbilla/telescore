@@ -10,7 +10,7 @@ time, not halfway through a demo.
 import math
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -322,11 +322,58 @@ class Response(StrictModel):
     updated_at: datetime = Field(default_factory=utc_now)
 
 
-class Report(StrictModel):
-    """A written report for a teacher or a student (filled in by the Report Writer later)."""
+class ChapterLine(BaseModel):
+    """One line about one chapter in a written report."""
 
-    report_id: str
-    attempt_id: str
-    audience: Literal["teacher", "student"]
-    body: str
+    name: str = Field(min_length=1, description="Chapter name")
+    line: str = Field(min_length=1, description="One kind, specific sentence about this chapter")
+
+
+class ReportContent(BaseModel):
+    """What the Report Writer produces (and what Gemini must return). Not strict: it is a model schema."""
+
+    headline: str = Field(min_length=1, description="One or two sentences")
+    actions: list[str] = Field(min_length=3, max_length=3, description="Exactly 3 next steps")
+    chapters: list[ChapterLine] = Field(description="One line per chapter in the metrics")
+
+
+class ReportKind(str, Enum):
+    """Who a report is about."""
+
+    STUDENT = "student"  # one attempt; subject_id is the attempt_id
+    CLASS = "class"  # one paper's submissions; subject_id is the paper_id
+
+
+class ReportLanguage(str, Enum):
+    """Report languages. Marathi is a translation of the checked English report."""
+
+    EN = "en"
+    MR = "mr"
+
+
+class ReportPath(str, Enum):
+    """How the report text was produced (logged and stored for auditing)."""
+
+    GEMINI = "gemini"  # first Gemini draft passed the number check
+    GEMINI_RETRY = "gemini_retry"  # first draft failed; the regenerated one passed
+    TEMPLATE = "template"  # Gemini failed twice or was unavailable; built from the metrics
+    TRANSLATED = "translated"  # Marathi translation of the English report, numbers checked
+
+
+class Report(StrictModel):
+    """A written report, cached with the exact metrics its numbers were checked against."""
+
+    report_id: str = Field(description="See report_id(); one per kind, subject and language")
+    kind: ReportKind
+    subject_id: str
+    lang: ReportLanguage
+    content: ReportContent
+    metrics: dict[str, Any] = Field(description="The Analyzer metrics (StudentMetrics or ClassMetrics) used")
+    path: ReportPath
+    based_on: list[str] = Field(default_factory=list, description="Submitted attempt ids the metrics used")
     created_at: datetime = Field(default_factory=utc_now)
+
+
+def report_id(kind: ReportKind, subject_id: str, lang: ReportLanguage) -> str:
+    """Deterministic report id, e.g. "student-a-1b2c3d4e5f60-en", so saving again overwrites."""
+    return f"{kind.value}-{subject_id}-{lang.value}"

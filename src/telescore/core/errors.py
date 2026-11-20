@@ -29,5 +29,9 @@ class GeminiUnavailableError(GeminiError):
     """Every model kept returning retryable errors (429/503) after all retries."""
 
 
+class GeminiRequestError(GeminiError):
+    """Gemini refused the request with a non-retryable error (e.g. 400 bad request, 403 key problem)."""
+
+
 class GeminiOutputError(GeminiError):
     """Gemini answered, but the output did not match the requested schema."""

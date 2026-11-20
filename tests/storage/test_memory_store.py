@@ -2,7 +2,20 @@
 
 from datetime import timedelta
 
-from telescore.core.models import Attempt, Blueprint, Paper, Question, Report, Response, utc_now
+from telescore.core.models import (
+    Attempt,
+    Blueprint,
+    Paper,
+    Question,
+    Report,
+    ReportContent,
+    ReportKind,
+    ReportLanguage,
+    ReportPath,
+    Response,
+    report_id,
+    utc_now,
+)
 from telescore.storage.memory import InMemoryStore
 
 
@@ -77,5 +90,14 @@ def test_attempts_and_reports(store: InMemoryStore) -> None:
     store.save_attempt(Attempt(attempt_id="a1", paper_id="p1", nickname="Rocket"))
     assert store.get_attempt("a1").nickname == "Rocket"
     assert [a.attempt_id for a in store.list_attempts("p1")] == ["a1"]
-    store.save_report(Report(report_id="r1", attempt_id="a1", audience="student", body="Well done"))
-    assert [r.report_id for r in store.list_reports("a1")] == ["r1"]
+    content = ReportContent(headline="Well done", actions=["a", "b", "c"], chapters=[])
+    rid = report_id(ReportKind.STUDENT, "a1", ReportLanguage.EN)
+    report = Report(
+        report_id=rid, kind=ReportKind.STUDENT, subject_id="a1", lang=ReportLanguage.EN,
+        content=content, metrics={"score": 4}, path=ReportPath.TEMPLATE,
+    )  # fmt: skip
+    store.save_report(report)
+    store.save_report(report)  # same id overwrites
+    assert [r.report_id for r in store.list_reports("a1")] == ["student-a1-en"]
+    assert store.get_report(rid).metrics == {"score": 4}
+    assert store.get_report("missing") is None

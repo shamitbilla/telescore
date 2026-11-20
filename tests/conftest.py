@@ -13,6 +13,7 @@ from telescore.core.models import Blueprint, Question, QuestionType
 from telescore.storage.data_files import load_blueprint, load_question_bank
 from telescore.storage.diagrams import LocalDiagramStore
 from telescore.storage.memory import InMemoryStore
+from tests.fakes import FakeGemini
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -51,9 +52,17 @@ def store() -> InMemoryStore:
 
 
 @pytest.fixture
-def client(settings: Settings, store: InMemoryStore) -> Iterator[TestClient]:
-    """An API client over the fixtures and a fresh store."""
-    app = create_app(settings=settings, store=store, diagrams=LocalDiagramStore(settings.diagrams_dir))
+def gemini() -> FakeGemini:
+    """A fake Gemini that returns a number-free report for every call."""
+    return FakeGemini()
+
+
+@pytest.fixture
+def client(settings: Settings, store: InMemoryStore, gemini: FakeGemini) -> Iterator[TestClient]:
+    """An API client over the fixtures, a fresh store and a fake Gemini."""
+    app = create_app(
+        settings=settings, store=store, diagrams=LocalDiagramStore(settings.diagrams_dir), gemini=gemini
+    )
     with TestClient(app) as test_client:
         yield test_client
 

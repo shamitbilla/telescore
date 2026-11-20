@@ -90,7 +90,12 @@ class InMemoryStore(Store):
         """Insert or overwrite a report by report_id."""
         self._reports[report.report_id] = report.model_copy(deep=True)
 
-    def list_reports(self, attempt_id: str) -> list[Report]:
-        """Return every report written for an attempt, oldest first."""
-        reports = [r for r in self._reports.values() if r.attempt_id == attempt_id]
+    def get_report(self, report_id: str) -> Report | None:
+        """Return the report, or None."""
+        report = self._reports.get(report_id)
+        return report.model_copy(deep=True) if report else None
+
+    def list_reports(self, subject_id: str) -> list[Report]:
+        """Return every report about an attempt or paper, oldest first."""
+        reports = [r for r in self._reports.values() if r.subject_id == subject_id]
         return [r.model_copy(deep=True) for r in sorted(reports, key=lambda r: r.created_at)]

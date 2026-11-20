@@ -8,7 +8,7 @@ from google.genai import errors
 from pydantic import BaseModel
 
 from telescore.core.config import GeminiBackend, Settings
-from telescore.core.errors import GeminiOutputError, GeminiUnavailableError
+from telescore.core.errors import GeminiOutputError, GeminiRequestError, GeminiUnavailableError
 from telescore.core.gemini import GeminiClient, backoff_delay, make_genai_client
 
 
@@ -82,7 +82,7 @@ def test_gives_up_after_all_models(settings: Settings) -> None:
 
 def test_non_retryable_error_raises_immediately(settings: Settings) -> None:
     client, models, _ = _client(settings, [_api_error(400)])
-    with pytest.raises(errors.APIError):
+    with pytest.raises(GeminiRequestError):
         client.generate_text("hello")
     assert len(models.calls) == 1
 

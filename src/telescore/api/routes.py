@@ -1,13 +1,24 @@
 """HTTP routes under /api. Each handler validates input, calls the engine, and returns its result."""
 
-from typing import Annotated
+import logging
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, Depends, Query, Request, status
 from fastapi.responses import Response as HttpResponse
 from pydantic import BaseModel, Field
 
 from telescore.core.errors import NotFoundError
-from telescore.core.models import Paper, QuestionType
+from telescore.core.models import Paper, QuestionType, Report, ReportContent, ReportLanguage, ReportPath
+from telescore.engine.analyzer import ClassMetrics, StudentMetrics
+from telescore.engine.report_service import (
+    build_class_report,
+    build_marathi_report,
+    build_student_report,
+    cached_class_report,
+    cached_student_report,
+    class_metrics,
+    submitted_attempt_paper,
+)
 from telescore.engine.blueprint_view import BlueprintView
 from telescore.engine.paper_maker import DEFAULT_CLASS_ID, DEFAULT_QUESTION_COUNT, MAX_QUESTION_COUNT, make_paper
 from telescore.engine.test_runner import (
@@ -20,9 +31,13 @@ from telescore.engine.test_runner import (
     student_paper,
     submit_attempt,
 )
+from telescore.api.jobs import PENDING
 from telescore.api.state import AppState
 
+logger = logging.getLogger(__name__)
+
 DIAGRAM_CACHE_SECONDS = 86400
+REPORT_WAIT_SECONDS = 15.0  # how long one poll waits for a report job before answering "pending"
 
 router = APIRouter(prefix="/api")
 
@@ -101,6 +116,50 @@ class ResponsesSaved(BaseModel):
     saved: int
 
 
+class StudentReportResponse(BaseModel):
+    """A student's report. While it is being written, status is "pending" and the rest is empty."""
+
+    status: Literal["pending", "ready"]
+    attempt_id: str
+    lang: ReportLanguage = Field(description="Language of `report` (English if Marathi is not available)")
+    requested_lang: ReportLanguage
+    notice: str | None = Field(default=None, description="e.g. why Marathi is not shown")
+    path: ReportPath | None = None
+    metrics: StudentMetrics | None = None
+    report: ReportContent | None = None
+
+
+class SubmissionSummary(BaseModel):
+    """One submitted attempt as the teacher sees it."""
+
+    label: str
+    nickname: str
+    attempt_id: str
+    score: int
+
+
+class ClassReportResponse(BaseModel):
+    """The class report and the metrics its numbers were checked against."""
+
+    paper_id: str
+    path: ReportPath
+    submissions: int = Field(description="Submissions the report is based on")
+    report: ReportContent
+    metrics: ClassMetrics
+
+
+class PaperResults(BaseModel):
+    """Live results for one paper: submissions so far, class metrics, and the class report if written."""
+
+    paper_id: str
+    submissions: int
+    in_progress: int
+    students: list[SubmissionSummary]
+    metrics: ClassMetrics
+    class_report: ClassReportResponse | None
+    class_report_is_current: bool = Field(description="False if new submissions arrived after it was written")
+
+
 # --------------------------------------------------------------------------- routes
 
 
@@ -172,8 +231,100 @@ def put_responses(attempt_id: str, body: ResponsesRequest, state: State) -> Resp
 
 @router.post("/attempts/{attempt_id}/submit")
 def submit(attempt_id: str, state: State) -> SubmitResult:
-    """Lock the attempt. Submitting twice returns the same result."""
-    return submit_attempt(state.store, attempt_id)
+    """Lock the attempt and start writing its report in the background. Submitting twice returns the same result."""
+    result = submit_attempt(state.store, attempt_id)
+    state.jobs.start(_student_job(attempt_id), lambda: build_student_report(state.reports, attempt_id))
+    return result
+
+
+def _student_job(attempt_id: str, lang: ReportLanguage = ReportLanguage.EN) -> str:
+    """Job key for a student's report in one language."""
+    return f"student:{attempt_id}:{lang.value}"
+
+
+@router.get("/attempts/{attempt_id}/report")
+def get_student_report(
+    attempt_id: str,
+    state: State,
+    lang: Annotated[ReportLanguage, Query(description="en or mr")] = ReportLanguage.EN,
+) -> StudentReportResponse:
+    """The student's report. "pending" while it is being written; poll again until "ready".
+
+    English is written right after submit. Marathi is translated the first time it is asked for.
+    """
+    submitted_attempt_paper(state.store, attempt_id)  # 404 / 409 before any work
+    pending = StudentReportResponse(status="pending", attempt_id=attempt_id, lang=lang, requested_lang=lang)
+
+    english = cached_student_report(state.store, attempt_id, ReportLanguage.EN)
+    if english is None:
+        result = state.jobs.wait(
+            _student_job(attempt_id), lambda: build_student_report(state.reports, attempt_id), REPORT_WAIT_SECONDS
+        )
+        if result is PENDING:
+            return pending
+        english = result
+    chosen, notice = english, None
+    if lang is ReportLanguage.MR:
+        marathi = cached_student_report(state.store, attempt_id, ReportLanguage.MR)
+        if marathi is None:
+            result = state.jobs.wait(
+                _student_job(attempt_id, ReportLanguage.MR),
+                lambda: build_marathi_report(state.reports, attempt_id),
+                REPORT_WAIT_SECONDS,
+            )
+            if result is PENDING:
+                return pending
+            marathi = result
+        if marathi is None:
+            notice = "Marathi is not available right now, so the report is shown in English. Try again later."
+        else:
+            chosen = marathi
+    return StudentReportResponse(
+        status="ready",
+        attempt_id=attempt_id,
+        lang=chosen.lang,
+        requested_lang=lang,
+        notice=notice,
+        path=chosen.path,
+        metrics=StudentMetrics.model_validate(chosen.metrics),
+        report=chosen.content,
+    )
+
+
+def _class_report_response(report: Report) -> ClassReportResponse:
+    """Shape a stored class report for the API."""
+    return ClassReportResponse(
+        paper_id=report.subject_id,
+        path=report.path,
+        submissions=len(report.based_on),
+        report=report.content,
+        metrics=ClassMetrics.model_validate(report.metrics),
+    )
+
+
+@router.get("/papers/{paper_id}/results")
+def get_paper_results(paper_id: str, state: State) -> PaperResults:
+    """Submissions so far and live class metrics (the teacher's panel polls this)."""
+    metrics, in_progress, based_on = class_metrics(state.reports, paper_id)
+    cached = cached_class_report(state.store, paper_id)
+    return PaperResults(
+        paper_id=paper_id,
+        submissions=metrics.submissions,
+        in_progress=in_progress,
+        students=[
+            SubmissionSummary(label=s.label, nickname=s.nickname, attempt_id=s.attempt_id, score=s.score)
+            for s in metrics.students
+        ],
+        metrics=metrics,
+        class_report=_class_report_response(cached) if cached else None,
+        class_report_is_current=cached is not None and cached.based_on == based_on,
+    )
+
+
+@router.post("/papers/{paper_id}/report")
+def post_class_report(paper_id: str, state: State) -> ClassReportResponse:
+    """Write the class report, or return the cached one if no new submissions arrived. 409 if none yet."""
+    return _class_report_response(build_class_report(state.reports, paper_id))
 
 
 @router.get("/diagrams/{question_id}", response_class=HttpResponse)

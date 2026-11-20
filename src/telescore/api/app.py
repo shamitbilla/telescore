@@ -22,7 +22,9 @@ from telescore.api.routes import router
 from telescore.api.state import AppState
 from telescore.api.web import mount_web_app
 from telescore.core.config import Settings, StoreBackend, get_settings
+from telescore.core.gemini import GeminiClient
 from telescore.core.errors import ConflictError, InvalidRequestError, NotFoundError, TelescoreError
+from telescore.engine.report_writer import JsonModel
 from telescore.storage.base import Store
 from telescore.storage.diagrams import DiagramStore, make_diagram_store
 from telescore.storage.factory import make_store
@@ -52,25 +54,48 @@ def _bootstrap_memory_store(store: Store, settings: Settings) -> None:
     write_reference_data(store, data.questions, data.blueprint)
 
 
+def _make_gemini(settings: Settings) -> JsonModel | None:
+    """The Gemini client for reports, or None (reports then use the plain template)."""
+    try:
+        return GeminiClient(settings)
+    except ValueError as exc:
+        logger.warning("Gemini is not configured (%s); reports will use the plain template", exc)
+        return None
+
+
+def _configure_logging() -> None:
+    """Send telescore.* INFO logs to stdout (Cloud Logging picks them up). Safe to call twice."""
+    app_logger = logging.getLogger("telescore")
+    app_logger.setLevel(logging.INFO)
+    if not app_logger.handlers:
+        handler = logging.StreamHandler()
+        handler.setFormatter(logging.Formatter("%(levelname)s %(name)s: %(message)s"))
+        app_logger.addHandler(handler)
+        app_logger.propagate = False
+
+
 def create_app(
     settings: Settings | None = None,
     store: Store | None = None,
     diagrams: DiagramStore | None = None,
+    gemini: JsonModel | None = None,
 ) -> FastAPI:
-    """Build the app. Stores not passed in are built from settings (tests pass their own)."""
+    """Build the app. Stores and the Gemini client not passed in are built from settings (tests pass fakes)."""
+    _configure_logging()
     settings = settings or get_settings()
     store = store or make_store(settings)
     if settings.store_backend is StoreBackend.MEMORY:
         _bootstrap_memory_store(store, settings)
     questions, blueprint = load_reference_data(store)
 
-    app = FastAPI(title="Telescore API", version="0.2.0")
+    app = FastAPI(title="Telescore API", version="0.4.0")
     app.state.telescore = AppState(
         settings=settings,
         store=store,
         diagrams=diagrams or make_diagram_store(settings),
         bank=questions,
         blueprint=blueprint,
+        gemini=gemini if gemini is not None else _make_gemini(settings),
     )
     app.include_router(router)
     for error_type in ERROR_STATUS:

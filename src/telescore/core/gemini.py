@@ -22,7 +22,7 @@ from google.genai import errors, types
 from pydantic import BaseModel, ValidationError
 
 from telescore.core.config import GeminiBackend, Settings
-from telescore.core.errors import GeminiOutputError, GeminiUnavailableError
+from telescore.core.errors import GeminiOutputError, GeminiRequestError, GeminiUnavailableError
 
 logger = logging.getLogger(__name__)
 
@@ -100,6 +100,7 @@ class GeminiClient:
 
         Raises:
             GeminiUnavailableError: all models kept failing with retryable errors.
+            GeminiRequestError: a model refused the request (non-retryable error).
             GeminiOutputError: the reply did not match the schema.
         """
         config = types.GenerateContentConfig(
@@ -127,7 +128,7 @@ class GeminiClient:
                     return response, model
                 except errors.APIError as exc:
                     if exc.code not in RETRYABLE_STATUS_CODES:
-                        raise
+                        raise GeminiRequestError(f"{model} returned {exc.code}: {exc}") from exc
                     last_error = exc
                     is_last = attempt == self._max_attempts - 1
                     logger.warning("Gemini %s returned %s (attempt %d)", model, exc.code, attempt + 1)

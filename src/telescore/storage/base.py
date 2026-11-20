@@ -95,8 +95,12 @@ class Store(ABC):
         """Insert or overwrite a report by report_id."""
 
     @abstractmethod
-    def list_reports(self, attempt_id: str) -> list[Report]:
-        """Return every report written for an attempt, oldest first."""
+    def get_report(self, report_id: str) -> Report | None:
+        """Return the report, or None if it has not been written."""
+
+    @abstractmethod
+    def list_reports(self, subject_id: str) -> list[Report]:
+        """Return every report about an attempt or paper (any kind and language), oldest first."""
 
     # derived
     def question_last_seen(self, class_id: str) -> dict[str, datetime]:

@@ -4,6 +4,9 @@ import { api, type BlueprintView, type PaperCreated } from "../lib/api";
 import { examTitle } from "../lib/plainText";
 import { ChapterCard } from "../components/ChapterCard";
 import { PaperReady } from "../components/PaperReady";
+import { ResultsPanel } from "../components/ResultsPanel";
+import { loadRecentPapers, rememberPaper, type RecentPaper } from "../lib/recentPapers";
+import { Link } from "react-router";
 import { Button, ErrorBox, Loading, TopBar } from "../components/ui";
 
 const DEFAULT_COUNT = 5;
@@ -26,6 +29,7 @@ export function Teacher() {
   const [making, setMaking] = useState(false);
   const [makeError, setMakeError] = useState<string | null>(null);
   const [made, setMade] = useState<PaperCreated | null>(null);
+  const [recent, setRecent] = useState<RecentPaper[]>(loadRecentPapers);
   const readyRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -55,7 +59,9 @@ export function Teacher() {
     setMakeError(null);
     try {
       const ids = blueprint.chapters.map((c) => c.unit_id).filter((id) => taught.has(id));
-      setMade(await api.makePaper(ids, count));
+      const created = await api.makePaper(ids, count);
+      setMade(created);
+      setRecent(rememberPaper(created));
     } catch (e) {
       setMakeError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -84,10 +90,17 @@ export function Teacher() {
 
             <div ref={readyRef} className="scroll-mt-4">
               {made && (
-                <div className="mt-6">
-                  <PaperReady made={made} onClose={() => setMade(null)} />
+                <div className="mt-6 space-y-4">
+                  <PaperReady
+                    paperId={made.paper.paper_id}
+                    questionCount={made.paper.question_ids.length}
+                    notes={made.paper.notes}
+                    onClose={() => setMade(null)}
+                  />
+                  <ResultsPanel paperId={made.paper.paper_id} />
                 </div>
               )}
+              {!made && recent.length > 0 && <RecentPapers papers={recent} />}
             </div>
 
             <div className="mt-6 flex flex-wrap items-center gap-3">
@@ -143,5 +156,30 @@ export function Teacher() {
         </div>
       )}
     </>
+  );
+}
+
+function RecentPapers({ papers }: { papers: RecentPaper[] }) {
+  return (
+    <section aria-labelledby="recent-title" className="mt-6 rounded-2xl border border-line bg-white p-4">
+      <h2 id="recent-title" className="text-lg font-semibold">
+        Recent papers
+      </h2>
+      <ul className="mt-2 divide-y divide-line">
+        {papers.map((p) => (
+          <li key={p.paper_id}>
+            <Link
+              to={`/teacher/papers/${encodeURIComponent(p.paper_id)}`}
+              className="flex min-h-12 items-center justify-between gap-3 py-2 font-medium text-brand hover:underline"
+            >
+              <span>
+                {p.questions} {p.questions === 1 ? "question" : "questions"} · {new Date(p.created_at).toLocaleString()}
+              </span>
+              <span aria-hidden="true">Results →</span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
