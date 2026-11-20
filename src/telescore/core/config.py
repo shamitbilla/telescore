@@ -25,6 +25,13 @@ class StoreBackend(str, Enum):
     FIRESTORE = "firestore"  # Firestore Native mode; Cloud Run
 
 
+class DiagramBackend(str, Enum):
+    """Where question diagram images are read from."""
+
+    LOCAL = "local"  # files in TELESCORE_DIAGRAMS_DIR; local development and tests
+    GCS = "gcs"  # private Cloud Storage bucket, read with the service account; Cloud Run
+
+
 @dataclass(frozen=True)
 class Settings:
     """All configuration the app needs, resolved once at startup."""
@@ -40,6 +47,8 @@ class Settings:
     question_bank_path: Path
     blueprint_path: Path
     diagrams_dir: Path
+    diagram_backend: DiagramBackend
+    diagrams_bucket: str
 
 
 def _env(name: str, default: str) -> str:
@@ -63,6 +72,8 @@ def load_settings() -> Settings:
         question_bank_path=Path(_env("TELESCORE_QUESTION_BANK", str(data_dir / "question_bank_clean.json"))),
         blueprint_path=Path(_env("TELESCORE_BLUEPRINT", str(data_dir / "blueprint.json"))),
         diagrams_dir=Path(_env("TELESCORE_DIAGRAMS_DIR", str(data_dir / "diagrams"))),
+        diagram_backend=DiagramBackend(_env("TELESCORE_DIAGRAMS", DiagramBackend.LOCAL.value)),
+        diagrams_bucket=_env("TELESCORE_DIAGRAMS_BUCKET", "telescore-diagrams-buildathon"),
     )
 
 

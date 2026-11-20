@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "telescore"
-version = "0.1.0"
+version = "0.2.0"
 description = "AI test engine for coaching classes: predicts the next JEE Main Physics paper, builds tests on it, and explains where marks were lost."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -14,6 +14,7 @@ dependencies = [
     "pydantic>=2.10,<3",
     "google-genai>=2.33.0,<3",
     "google-cloud-firestore>=2,<3",
+    "google-cloud-storage>=2,<4",
 ]
 
 [project.optional-dependencies]

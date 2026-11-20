@@ -41,9 +41,9 @@ def test_student_paper_has_no_answers_or_tags(paper: Paper, by_id: dict[str, Que
     assert {m.type for m in view.marking} == {QuestionType.MCQ, QuestionType.NUM}
 
 
-def test_diagram_url() -> None:
-    assert diagram_url("diagrams/JM2024-27J1-Q04.png") == "/diagrams/JM2024-27J1-Q04.png"
-    assert diagram_url(None) is None
+def test_diagram_url(by_id: dict[str, Question]) -> None:
+    assert diagram_url(by_id["JM2024-27J1-Q03"]) == "/api/diagrams/JM2024-27J1-Q03"
+    assert diagram_url(by_id["JM2024-27J1-Q04"]) is None
 
 
 def test_start_attempt_cleans_nickname(store: InMemoryStore, paper: Paper) -> None:

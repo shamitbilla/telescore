@@ -1,6 +1,8 @@
 """InMemoryStore: a Store backed by dicts. For tests and local development; data is lost on restart."""
 
-from telescore.core.models import Attempt, Paper, Report, Response
+from collections.abc import Sequence
+
+from telescore.core.models import Attempt, Blueprint, Paper, Question, Report, Response
 from telescore.storage.base import Store
 
 
@@ -8,10 +10,45 @@ class InMemoryStore(Store):
     """Keeps every record in process memory. Returns copies so callers cannot mutate stored state."""
 
     def __init__(self) -> None:
+        """Start empty."""
+        self._questions: dict[str, Question] = {}
+        self._blueprints: dict[str, Blueprint] = {}
+        self._active_blueprint_id: str | None = None
         self._papers: dict[str, Paper] = {}
         self._attempts: dict[str, Attempt] = {}
         self._responses: dict[tuple[str, str], Response] = {}
         self._reports: dict[str, Report] = {}
+
+    def save_questions(self, questions: Sequence[Question]) -> None:
+        """Insert or overwrite questions by id."""
+        for question in questions:
+            self._questions[question.id] = question.model_copy(deep=True)
+
+    def list_questions(self) -> list[Question]:
+        """Return every question, sorted by id."""
+        return [self._questions[qid].model_copy(deep=True) for qid in sorted(self._questions)]
+
+    def delete_questions(self, question_ids: Sequence[str]) -> None:
+        """Delete questions by id; unknown ids are ignored."""
+        for question_id in question_ids:
+            self._questions.pop(question_id, None)
+
+    def save_blueprint(self, blueprint: Blueprint) -> None:
+        """Insert or overwrite a blueprint by blueprint_id."""
+        self._blueprints[blueprint.blueprint_id] = blueprint.model_copy(deep=True)
+
+    def get_blueprint(self, blueprint_id: str) -> Blueprint | None:
+        """Return the blueprint, or None."""
+        blueprint = self._blueprints.get(blueprint_id)
+        return blueprint.model_copy(deep=True) if blueprint else None
+
+    def set_active_blueprint(self, blueprint_id: str) -> None:
+        """Point the app at a blueprint."""
+        self._active_blueprint_id = blueprint_id
+
+    def get_active_blueprint_id(self) -> str | None:
+        """Return the active blueprint id, or None."""
+        return self._active_blueprint_id
 
     def save_paper(self, paper: Paper) -> None:
         """Insert or overwrite a paper by paper_id."""

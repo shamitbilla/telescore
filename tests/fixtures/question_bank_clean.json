@@ -56,8 +56,8 @@
     "chapter": "Current Electricity",
     "subtopic": "Core ideas",
     "pattern": "Direct formula",
-    "has_diagram": false,
-    "diagram": null
+    "has_diagram": true,
+    "diagram": "diagrams/JM2024-27J1-Q03.png"
   },
   {
     "id": "JM2024-27J1-Q04",
@@ -1851,8 +1851,8 @@
     "chapter": "Electromagnetic Induction and Alternating Currents",
     "subtopic": "Core ideas",
     "pattern": "Direct formula",
-    "has_diagram": false,
-    "diagram": null
+    "has_diagram": true,
+    "diagram": "diagrams/JM2025-22J1-Q22.png"
   },
   {
     "id": "JM2025-22J1-Q23",

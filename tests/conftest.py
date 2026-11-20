@@ -8,9 +8,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from telescore.api.app import create_app
-from telescore.core.config import Settings, load_settings
+from telescore.core.config import DiagramBackend, Settings, StoreBackend, load_settings
 from telescore.core.models import Blueprint, Question, QuestionType
 from telescore.storage.data_files import load_blueprint, load_question_bank
+from telescore.storage.diagrams import LocalDiagramStore
 from telescore.storage.memory import InMemoryStore
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -29,14 +30,16 @@ def blueprint() -> Blueprint:
 
 
 @pytest.fixture
-def settings(tmp_path: Path) -> Settings:
+def settings() -> Settings:
     """Settings pointing at the fixtures, in-memory store, fake API key."""
     return replace(
         load_settings(),
         gemini_api_key="test-key-not-real",
         question_bank_path=FIXTURES / "question_bank_clean.json",
         blueprint_path=FIXTURES / "blueprint.json",
-        diagrams_dir=tmp_path,
+        diagrams_dir=FIXTURES / "diagrams",
+        store_backend=StoreBackend.MEMORY,
+        diagram_backend=DiagramBackend.LOCAL,
     )
 
 
@@ -49,7 +52,8 @@ def store() -> InMemoryStore:
 @pytest.fixture
 def client(settings: Settings, store: InMemoryStore) -> Iterator[TestClient]:
     """An API client over the fixtures and a fresh store."""
-    with TestClient(create_app(settings=settings, store=store)) as test_client:
+    app = create_app(settings=settings, store=store, diagrams=LocalDiagramStore(settings.diagrams_dir))
+    with TestClient(app) as test_client:
         yield test_client
 
 

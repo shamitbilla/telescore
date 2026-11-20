@@ -46,6 +46,7 @@ def test_valid_mcq_and_num() -> None:
         {"has_diagram": True, "diagram": None},
         {"has_diagram": False, "diagram": "diagrams/x.png"},
         {"has_diagram": True, "diagram": "images/x.png"},
+        {"has_diagram": True, "diagram": "/api/diagrams/SOME-OTHER-ID"},
         {"type": "MSQ"},
         {"text": ""},
         {"extra_field": 1},
@@ -54,6 +55,11 @@ def test_valid_mcq_and_num() -> None:
 def test_invalid_question_rejected(overrides: dict[str, Any]) -> None:
     with pytest.raises(ValidationError):
         Question.model_validate(_mcq(**overrides))
+
+
+def test_diagram_source_and_api_paths_accepted() -> None:
+    assert Question.model_validate(_mcq(has_diagram=True, diagram="diagrams/JM2024-27J1-Q04.png")).has_diagram
+    assert Question.model_validate(_mcq(has_diagram=True, diagram="/api/diagrams/JM2024-27J1-Q04")).has_diagram
 
 
 def test_pattern_key_is_per_unit_and_case_insensitive() -> None:

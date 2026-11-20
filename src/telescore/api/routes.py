@@ -3,12 +3,13 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request, status
+from fastapi.responses import Response as HttpResponse
 from pydantic import BaseModel, Field
 
 from telescore.core.errors import NotFoundError
 from telescore.core.models import Paper, QuestionType
 from telescore.engine.blueprint_view import BlueprintView
-from telescore.engine.paper_maker import DEFAULT_CLASS_ID, DEFAULT_QUESTION_COUNT, make_paper
+from telescore.engine.paper_maker import DEFAULT_CLASS_ID, DEFAULT_QUESTION_COUNT, MAX_QUESTION_COUNT, make_paper
 from telescore.engine.test_runner import (
     NICKNAME_MAX_LENGTH,
     ResponseInput,
@@ -21,7 +22,7 @@ from telescore.engine.test_runner import (
 )
 from telescore.api.state import AppState
 
-MAX_QUESTIONS_PER_PAPER = 50
+DIAGRAM_CACHE_SECONDS = 86400
 
 router = APIRouter(prefix="/api")
 
@@ -50,8 +51,8 @@ class PaperRequest(BaseModel):
     """Teacher's request for a new paper."""
 
     unit_ids: list[str] = Field(min_length=1, description="Units taught so far, e.g. ['U1', 'U2']")
-    n: int = Field(default=DEFAULT_QUESTION_COUNT, ge=1, le=MAX_QUESTIONS_PER_PAPER)
-    class_id: str = Field(default=DEFAULT_CLASS_ID, min_length=1, max_length=64)
+    n: int = Field(default=DEFAULT_QUESTION_COUNT, ge=1, le=MAX_QUESTION_COUNT)
+    class_id: str = Field(default=DEFAULT_CLASS_ID, min_length=1, max_length=64, description="Optional")
     seed: int | None = Field(default=None, description="Reuse a seed to rebuild the same paper")
 
 
@@ -129,7 +130,7 @@ def create_paper(body: PaperRequest, state: State) -> PaperCreated:
         unit_ids=body.unit_ids,
         n=body.n,
         class_id=body.class_id,
-        seen_question_ids=state.store.seen_question_ids(body.class_id),
+        last_seen=state.store.question_last_seen(body.class_id),
         seed=body.seed,
     )
     state.store.save_paper(paper)
@@ -173,3 +174,17 @@ def put_responses(attempt_id: str, body: ResponsesRequest, state: State) -> Resp
 def submit(attempt_id: str, state: State) -> SubmitResult:
     """Lock the attempt. Submitting twice returns the same result."""
     return submit_attempt(state.store, attempt_id)
+
+
+@router.get("/diagrams/{question_id}", response_class=HttpResponse)
+def get_diagram(question_id: str, state: State) -> HttpResponse:
+    """A question's diagram image, read from the diagram store (a private bucket on Cloud Run)."""
+    question = state.bank_by_id.get(question_id)
+    diagram = state.diagrams.get(question_id) if question is not None and question.has_diagram else None
+    if diagram is None:
+        raise NotFoundError(f"no diagram for question {question_id}")
+    return HttpResponse(
+        content=diagram.content,
+        media_type=diagram.content_type,
+        headers={"Cache-Control": f"public, max-age={DIAGRAM_CACHE_SECONDS}"},
+    )

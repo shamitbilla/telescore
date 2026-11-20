@@ -5,29 +5,38 @@ Algorithm (no AI, fully reproducible from the stored seed):
 1. Renormalise blueprint weights over the ticked units.
 2. Each unit gets floor(weight x N) slots; leftover slots are drawn at random,
    weighted by the fractional remainders (without replacement).
-3. A unit that has fewer usable questions than slots gives the excess to the
-   biggest other ticked unit with room, and the teacher gets a note.
-   "Usable" means: not seen by this class before, and one per problem pattern.
-4. About the exam's share of numerical questions (5/25 = 20% in JEE Main) are NUM,
+3. Fresh questions first: if the ticked units together still have N questions this class
+   has not seen (one per problem pattern), only those are used. A unit with too few gives
+   its extra slots to the biggest other ticked unit with room, and the teacher gets a note.
+4. If the class has run out of fresh questions, the paper never fails: it reuses the
+   questions this class saw longest ago (fresh ones still come first) and says so in a note.
+   If the ticked units have fewer than N distinct patterns in total, the paper is shorter
+   and the note says that too.
+5. About the exam's share of numerical questions (5/25 = 20% in JEE Main) are NUM,
    spread across units in proportion to their slots.
-5. No problem pattern appears twice; no question the class has already seen is used.
-6. Order: MCQ first, then NUM (like sections A and B), shuffled within each.
+6. A problem pattern never appears twice in one paper.
+7. Order: MCQ first, then NUM (like sections A and B), shuffled within each.
 """
 
 import random
 import secrets
 from collections import defaultdict
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from datetime import datetime
 
-from telescore.core.errors import ConflictError, InvalidRequestError
+from telescore.core.errors import InvalidRequestError
 from telescore.core.models import Blueprint, Paper, Question, QuestionType
 from telescore.core.syllabus import is_unit_id, unit_name, unit_order
 
-DEFAULT_QUESTION_COUNT = 10
+DEFAULT_QUESTION_COUNT = 5
+MAX_QUESTION_COUNT = 10
 DEFAULT_CLASS_ID = "demo-class"
 MAX_SEED = 2**31 - 1
 
 PatternKey = tuple[str, str]
+Pools = dict[str, dict[PatternKey, list[Question]]]  # unit_id -> pattern -> questions
+# Lower sorts first: (0, random) for unseen questions, (1, last-seen timestamp) for seen ones.
+Freshness = Callable[[Question], tuple[int, float]]
 
 
 def new_paper_id() -> str:
@@ -74,9 +83,9 @@ def allocate_slots(weights: dict[str, float], n: int, rng: random.Random) -> dic
     return allocation
 
 
-def _group_by_pattern(questions: Iterable[Question]) -> dict[str, dict[PatternKey, list[Question]]]:
+def _group_by_pattern(questions: Iterable[Question]) -> Pools:
     """unit_id -> pattern -> questions, in bank order."""
-    grouped: dict[str, dict[PatternKey, list[Question]]] = defaultdict(lambda: defaultdict(list))
+    grouped: Pools = defaultdict(lambda: defaultdict(list))
     for q in questions:
         grouped[q.unit_id][q.pattern_key].append(q)
     return grouped
@@ -86,23 +95,14 @@ def _reassign_shortfalls(
     allocation: dict[str, int],
     capacity: dict[str, int],
     weights: dict[str, float],
-    class_id: str,
+    fresh_only: bool,
 ) -> list[str]:
-    """Move slots from units without enough usable questions to the biggest ticked units with room.
+    """Move slots from units without enough questions to the biggest ticked units with room.
 
-    Mutates `allocation`. Returns notes for the teacher.
-
-    Raises:
-        ConflictError: if the ticked units together cannot fill the paper.
+    Requires sum(capacity) >= sum(allocation). Mutates `allocation`. Returns notes for the teacher.
     """
-    needed = sum(allocation.values())
-    if sum(capacity.values()) < needed:
-        raise ConflictError(
-            f"not enough unused questions for class {class_id}: the ticked units have "
-            f"{sum(capacity.values())} usable question(s) with distinct patterns, the paper needs {needed}. "
-            "Tick more units or ask for fewer questions."
-        )
     by_size = sorted(allocation, key=lambda u: (-weights[u], unit_order(u)))
+    kind = "unused question(s)" if fresh_only else "question(s)"
     notes: list[str] = []
     for unit in by_size:
         excess = allocation[unit] - capacity[unit]
@@ -121,7 +121,7 @@ def _reassign_shortfalls(
             if excess == 0:
                 break
         notes.append(
-            f"{unit_name(unit)} ({unit}) has only {capacity[unit]} unused question(s) with different patterns "
+            f"{unit_name(unit)} ({unit}) has only {capacity[unit]} {kind} with different patterns "
             f"for this class, so {', '.join(moved)}."
         )
     return notes
@@ -153,23 +153,28 @@ def _pick_for_unit(
     patterns: dict[PatternKey, list[Question]],
     slots: int,
     num_slots: int,
-    rng: random.Random,
+    freshness: Freshness,
 ) -> list[Question]:
-    """Pick `slots` questions with distinct patterns, `num_slots` of them NUM, preferring MCQ for the rest."""
-    keys = sorted(patterns)
-    num_keys = [k for k in keys if _has_type(patterns[k], QuestionType.NUM)]
-    chosen_num = rng.sample(num_keys, num_slots)
-    rest = [k for k in keys if k not in chosen_num]
-    mcq_keys = [k for k in rest if _has_type(patterns[k], QuestionType.MCQ)]
-    other_keys = [k for k in rest if k not in mcq_keys]
-    take_mcq = min(len(mcq_keys), slots - num_slots)
-    chosen_mcq = rng.sample(mcq_keys, take_mcq) + rng.sample(other_keys, slots - num_slots - take_mcq)
+    """Pick `slots` questions with distinct patterns, `num_slots` of them NUM, freshest first.
 
-    picked = [rng.choice([q for q in patterns[k] if q.type is QuestionType.NUM]) for k in chosen_num]
-    for key in chosen_mcq:
-        mcq = [q for q in patterns[key] if q.type is QuestionType.MCQ]
-        picked.append(rng.choice(mcq or patterns[key]))
-    return picked
+    Non-NUM slots prefer MCQ, but a fresh question always beats a seen one.
+    """
+
+    def best_num(key: PatternKey) -> Question:
+        return min((q for q in patterns[key] if q.type is QuestionType.NUM), key=freshness)
+
+    def mcq_preferred(q: Question) -> tuple[int, int, float]:
+        tier, value = freshness(q)
+        return (tier, q.type is not QuestionType.MCQ, value)
+
+    def best_other(key: PatternKey) -> Question:
+        return min(patterns[key], key=mcq_preferred)
+
+    num_keys = sorted((k for k in sorted(patterns) if _has_type(patterns[k], QuestionType.NUM)),
+                      key=lambda k: freshness(best_num(k)))
+    chosen_num = num_keys[:num_slots]
+    rest = sorted((k for k in sorted(patterns) if k not in chosen_num), key=lambda k: mcq_preferred(best_other(k)))
+    return [best_num(k) for k in chosen_num] + [best_other(k) for k in rest[: slots - num_slots]]
 
 
 def make_paper(
@@ -178,7 +183,7 @@ def make_paper(
     unit_ids: Iterable[str],
     n: int = DEFAULT_QUESTION_COUNT,
     class_id: str = DEFAULT_CLASS_ID,
-    seen_question_ids: Collection[str] = frozenset(),
+    last_seen: Mapping[str, datetime] | None = None,
     seed: int | None = None,
     paper_id: str | None = None,
 ) -> Paper:
@@ -188,40 +193,71 @@ def make_paper(
         blueprint: chapter weights come from here.
         bank: every question available.
         unit_ids: units the teacher has taught (U1-U20).
-        n: number of questions.
+        n: number of questions, 1 to 10.
         class_id: the class this paper is for.
-        seen_question_ids: questions this class has already had; never reused.
+        last_seen: question id -> when this class last had it (see Store.question_last_seen).
         seed: random seed; a new one is drawn and stored when None.
         paper_id: id to use; a new one is made when None.
 
     Raises:
-        InvalidRequestError: bad unit ids, n < 1, or ticked units with no blueprint weight.
-        ConflictError: not enough unused questions to fill the paper.
+        InvalidRequestError: bad unit ids, n outside 1-10, ticked units with no blueprint
+            weight, or ticked units with no questions at all.
     """
     units = _normalise_units(list(unit_ids))
-    if n < 1:
-        raise InvalidRequestError("n must be at least 1")
+    if not 1 <= n <= MAX_QUESTION_COUNT:
+        raise InvalidRequestError(f"n must be between 1 and {MAX_QUESTION_COUNT}")
     weights = {u: (c.weight if (c := blueprint.chapter(u)) else 0.0) for u in units}
     if sum(weights.values()) == 0:
         raise InvalidRequestError("the ticked units have zero weight in the blueprint")
+    last_seen = last_seen or {}
 
     seed = seed if seed is not None else random.SystemRandom().randint(0, MAX_SEED)
     rng = random.Random(seed)
 
-    unseen = (q for q in bank if q.unit_id in weights and q.id not in seen_question_ids)
-    pools = _group_by_pattern(unseen)
-    capacity = {u: len(pools.get(u, {})) for u in units}
-    num_capacity = {u: sum(_has_type(qs, QuestionType.NUM) for qs in pools.get(u, {}).values()) for u in units}
+    in_units = [q for q in bank if q.unit_id in weights]
+    all_pools = _group_by_pattern(in_units)
+    fresh_pools = _group_by_pattern(q for q in in_units if q.id not in last_seen)
+    fresh_capacity = {u: len(fresh_pools.get(u, {})) for u in units}
+
+    notes: list[str] = []
+    fresh_only = sum(fresh_capacity.values()) >= n
+    if fresh_only:
+        pools, capacity = fresh_pools, fresh_capacity
+    else:
+        pools = all_pools
+        capacity = {u: len(all_pools.get(u, {})) for u in units}
+        if sum(capacity.values()) == 0:
+            raise InvalidRequestError("the ticked units have no questions in the bank")
+        if sum(capacity.values()) < n:
+            notes.append(
+                f"The ticked units have only {sum(capacity.values())} different question patterns, "
+                f"so this paper has {sum(capacity.values())} questions instead of {n}."
+            )
+            n = sum(capacity.values())
+
+    tiebreak = {q.id: rng.random() for q in in_units}
+
+    def freshness(q: Question) -> tuple[int, float]:
+        seen_at = last_seen.get(q.id)
+        return (0, tiebreak[q.id]) if seen_at is None else (1, seen_at.timestamp())
 
     allocation = allocate_slots(weights, n, rng)
-    notes = _reassign_shortfalls(allocation, capacity, weights, class_id)
+    notes += _reassign_shortfalls(allocation, capacity, weights, fresh_only)
+    num_capacity = {u: sum(_has_type(qs, QuestionType.NUM) for qs in pools.get(u, {}).values()) for u in units}
     num_target = round(blueprint.paper_format.share_of(QuestionType.NUM) * n)
     num_slots = _assign_numerical(allocation, num_capacity, num_target, rng)
 
     picked: list[Question] = []
     for unit in units:
         if allocation[unit]:
-            picked.extend(_pick_for_unit(pools[unit], allocation[unit], num_slots[unit], rng))
+            picked.extend(_pick_for_unit(pools[unit], allocation[unit], num_slots[unit], freshness))
+
+    reused = sum(1 for q in picked if q.id in last_seen)
+    if reused:
+        notes.append(
+            f"This class has already seen most questions in the ticked units, so {reused} question(s) "
+            "are repeats, chosen from the ones it saw longest ago."
+        )
 
     mcq = [q for q in picked if q.type is QuestionType.MCQ]
     num = [q for q in picked if q.type is QuestionType.NUM]

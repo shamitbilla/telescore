@@ -3,13 +3,20 @@
 - Whole-number questions per chapter that always sum to the paper's total (25),
   by largest-remainder rounding of expected_questions.
 - Chapters that round to 0 say "probably none" with their chance of appearing.
-- Style as whole percentages, trend with both yearly shares, topics with repeated
-  patterns flagged.
+- Style as whole percentages, trend with both yearly shares.
+- Topics: the blueprint's topic counts are history, not predictions. The teacher sees
+  the chance that at least one question from the topic appears, by splitting the
+  chapter's expected questions in proportion to past topic counts:
+      expected_topic_qs = chapter.expected_questions x topic.count / sum(topic counts)
+      chance = 1 - exp(-expected_topic_qs)
+  Topics are sorted by that chance, high to low.
+- Repeated question patterns are shown as history: "asked in X of N past papers".
 - Internal fields (`range`, `validation`) are never included.
 
 Pure function, no I/O.
 """
 
+import math
 from typing import Literal
 
 from pydantic import BaseModel
@@ -35,22 +42,24 @@ class TrendView(BaseModel):
     share_2025_percent: float
 
 
-class PatternView(BaseModel):
-    """A problem pattern and whether it has repeated across papers."""
+class RepeatedPatternView(BaseModel):
+    """A question pattern that has come up more than once. History, not a prediction."""
 
     pattern_id: str
     name: str
-    count: int
-    repeated: bool
+    papers_asked: int
+    papers_total: int
+    label: str  # e.g. "History: asked in 2 of 8 past papers"
 
 
 class TopicView(BaseModel):
-    """A subtopic with its patterns; `has_repeated_pattern` flags topics worth drilling."""
+    """A subtopic: predicted chance of appearing, plus its history."""
 
     name: str
-    count: int
-    has_repeated_pattern: bool
-    patterns: list[PatternView]
+    chance_percent: int  # chance at least one question from this topic appears
+    label: str  # e.g. "61% chance of at least one question"
+    past_questions: int  # history: questions from this topic in the past papers
+    repeated_patterns: list[RepeatedPatternView]
 
 
 class ChapterView(BaseModel):
@@ -78,6 +87,8 @@ class BlueprintView(BaseModel):
     created_at: str
     paper_format: PaperFormat
     total_questions: int
+    history_papers: int  # how many past papers the history fields come from
+    history_note: str
     chapters: list[ChapterView]
 
 
@@ -95,18 +106,45 @@ def _style_view(chapter: ChapterForecast) -> StyleView:
     return StyleView(numerical_percent=numerical, calculation_percent=calculation, theory_percent=theory)
 
 
-def _chapter_view(chapter: ChapterForecast, questions: int) -> ChapterView:
+def chance_at_least_one(expected: float) -> float:
+    """Poisson chance of at least one event when `expected` events are expected: 1 - e^-expected."""
+    return 1 - math.exp(-expected)
+
+
+def _topic_views(chapter: ChapterForecast, history_papers: int) -> list[TopicView]:
+    """Topics with their predicted chance of appearing, most likely first."""
+    total = sum(t.count for t in chapter.topics)
+    views = []
+    for topic in chapter.topics:
+        expected = chapter.expected_questions * topic.count / total if total else 0.0
+        chance = round(chance_at_least_one(expected) * 100)
+        repeated = [
+            RepeatedPatternView(
+                pattern_id=p.pattern_id,
+                name=p.name,
+                papers_asked=min(p.count, history_papers),
+                papers_total=history_papers,
+                label=f"History: asked in {min(p.count, history_papers)} of {history_papers} past papers",
+            )
+            for p in sorted(topic.patterns, key=lambda p: (-p.count, p.name))
+            if p.repeated
+        ]
+        views.append(
+            TopicView(
+                name=topic.name,
+                chance_percent=chance,
+                label=f"{chance}% chance of at least one question",
+                past_questions=topic.count,
+                repeated_patterns=repeated,
+            )
+        )
+    return sorted(views, key=lambda t: (-t.chance_percent, t.name))
+
+
+def _chapter_view(chapter: ChapterForecast, questions: int, history_papers: int) -> ChapterView:
     """Build the teacher view of one chapter given its rounded question count."""
     chance = round(chapter.p_appears * 100)
-    topics = [
-        TopicView(
-            name=t.name,
-            count=t.count,
-            has_repeated_pattern=any(p.repeated for p in t.patterns),
-            patterns=[PatternView(pattern_id=p.pattern_id, name=p.name, count=p.count, repeated=p.repeated) for p in t.patterns],
-        )
-        for t in chapter.topics
-    ]
+    topics = _topic_views(chapter, history_papers)
     return ChapterView(
         unit_id=chapter.unit_id,
         name=chapter.name,
@@ -124,9 +162,16 @@ def _chapter_view(chapter: ChapterForecast, questions: int) -> ChapterView:
     )
 
 
+def history_paper_count(blueprint: Blueprint) -> int:
+    """Number of past papers the blueprint was built from."""
+    papers = blueprint.source.papers
+    return papers if isinstance(papers, int) else len(papers)
+
+
 def build_blueprint_view(blueprint: Blueprint) -> BlueprintView:
     """Return the teacher view of a blueprint, chapters sorted by predicted questions (most first)."""
     total = blueprint.paper_format.total_questions
+    history_papers = history_paper_count(blueprint)
     counts = largest_remainder([c.expected_questions for c in blueprint.chapters], total)
     paired = sorted(
         zip(blueprint.chapters, counts),
@@ -141,5 +186,10 @@ def build_blueprint_view(blueprint: Blueprint) -> BlueprintView:
         created_at=blueprint.created_at,
         paper_format=blueprint.paper_format,
         total_questions=total,
-        chapters=[_chapter_view(chapter, n) for chapter, n in paired],
+        history_papers=history_papers,
+        history_note=(
+            f"Topic counts and repeated patterns are history from {history_papers} past papers "
+            f"({', '.join(str(y) for y in blueprint.source.years)}), not predictions."
+        ),
+        chapters=[_chapter_view(chapter, n, history_papers) for chapter, n in paired],
     )

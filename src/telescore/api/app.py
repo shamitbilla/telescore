@@ -1,23 +1,31 @@
 """FastAPI application factory.
 
-Run locally:
-    uvicorn --factory telescore.api.app:create_app --reload
+Run locally against Firestore and the bucket (after scripts/seed_reference_data.py):
+    TELESCORE_STORE=firestore TELESCORE_DIAGRAMS=gcs GOOGLE_CLOUD_PROJECT=telescore-buildathon \\
+        uvicorn --factory telescore.api.app:create_app
 
-Data files are loaded and validated at startup; a bad file stops the app with a clear error.
+Run locally with no cloud at all (in-memory store, filled from the data files at startup):
+    TELESCORE_DATA_DIR=tests/fixtures uvicorn --factory telescore.api.app:create_app
+
+Questions and the active blueprint are read from the Store once at startup and cached.
+Missing or invalid reference data stops the app with a clear error.
 """
+
+import logging
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
-from fastapi.staticfiles import StaticFiles
 
 from telescore.api.routes import router
 from telescore.api.state import AppState
-from telescore.core.config import Settings, get_settings
+from telescore.core.config import Settings, StoreBackend, get_settings
 from telescore.core.errors import ConflictError, InvalidRequestError, NotFoundError, TelescoreError
-from telescore.core.models import Blueprint, Question
 from telescore.storage.base import Store
-from telescore.storage.data_files import load_blueprint, load_question_bank
+from telescore.storage.diagrams import DiagramStore, make_diagram_store
 from telescore.storage.factory import make_store
+from telescore.storage.reference_data import load_reference_data, prepare_reference_data, write_reference_data
+
+logger = logging.getLogger(__name__)
 
 ERROR_STATUS: dict[type[TelescoreError], int] = {
     NotFoundError: 404,
@@ -32,25 +40,36 @@ async def _handle_domain_error(_: Request, exc: Exception) -> JSONResponse:
     return JSONResponse(status_code=code, content={"detail": str(exc)})
 
 
+def _bootstrap_memory_store(store: Store, settings: Settings) -> None:
+    """Local development only: fill an empty in-memory store from the data files."""
+    if store.list_questions():
+        return
+    logger.info("In-memory store is empty; loading reference data from %s", settings.question_bank_path.parent)
+    data = prepare_reference_data(settings.question_bank_path, settings.blueprint_path, settings.diagrams_dir)
+    write_reference_data(store, data.questions, data.blueprint)
+
+
 def create_app(
     settings: Settings | None = None,
     store: Store | None = None,
-    bank: list[Question] | None = None,
-    blueprint: Blueprint | None = None,
+    diagrams: DiagramStore | None = None,
 ) -> FastAPI:
-    """Build the app. Anything not passed in is built from settings (tests pass their own)."""
+    """Build the app. Stores not passed in are built from settings (tests pass their own)."""
     settings = settings or get_settings()
-    state = AppState(
-        settings=settings,
-        store=store or make_store(settings),
-        bank=bank if bank is not None else load_question_bank(settings.question_bank_path),
-        blueprint=blueprint or load_blueprint(settings.blueprint_path),
-    )
+    store = store or make_store(settings)
+    if settings.store_backend is StoreBackend.MEMORY:
+        _bootstrap_memory_store(store, settings)
+    questions, blueprint = load_reference_data(store)
 
-    app = FastAPI(title="Telescore API", version="0.1.0")
-    app.state.telescore = state
+    app = FastAPI(title="Telescore API", version="0.2.0")
+    app.state.telescore = AppState(
+        settings=settings,
+        store=store,
+        diagrams=diagrams or make_diagram_store(settings),
+        bank=questions,
+        blueprint=blueprint,
+    )
     app.include_router(router)
     for error_type in ERROR_STATUS:
         app.add_exception_handler(error_type, _handle_domain_error)
-    app.mount("/diagrams", StaticFiles(directory=settings.diagrams_dir, check_dir=False), name="diagrams")
     return app

@@ -21,6 +21,7 @@ from telescore.core.models import (
     Question,
     QuestionType,
     Response,
+    diagram_api_path,
     is_numeric,
     utc_now,
 )
@@ -79,9 +80,9 @@ def new_attempt_id() -> str:
     return f"a-{secrets.token_hex(6)}"
 
 
-def diagram_url(diagram: str | None) -> str | None:
-    """Map a bank path like "diagrams/x.png" to the URL the API serves it at ("/diagrams/x.png")."""
-    return f"/{diagram}" if diagram else None
+def diagram_url(question: Question) -> str | None:
+    """The URL the API serves a question's diagram at, or None if it has none."""
+    return diagram_api_path(question.id) if question.has_diagram else None
 
 
 def student_paper(paper: Paper, bank: Mapping[str, Question], blueprint: Blueprint) -> StudentPaper:
@@ -98,7 +99,7 @@ def student_paper(paper: Paper, bank: Mapping[str, Question], blueprint: Bluepri
                 type=q.type,
                 text=q.text,
                 options=list(q.options),
-                diagram_url=diagram_url(q.diagram),
+                diagram_url=diagram_url(q),
             )
         )
     marking = [

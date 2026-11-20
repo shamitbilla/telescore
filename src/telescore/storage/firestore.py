@@ -1,22 +1,31 @@
 """FirestoreStore: a Store backed by Firestore (Native mode), used on Cloud Run.
 
 Layout:
+    questions/{question_id}                         (reference data, from the seed script)
+    blueprints/{blueprint_id}                       (reference data)
+    config/active_blueprint  {"blueprint_id": ...}  (which blueprint the app uses)
     papers/{paper_id}
     attempts/{attempt_id}
     attempts/{attempt_id}/responses/{question_id}   (doc id makes saves idempotent)
     reports/{report_id}
 """
 
+from collections.abc import Sequence
 from typing import TypeVar
 
 from google.cloud import firestore
 from pydantic import BaseModel
 
-from telescore.core.models import Attempt, Paper, Report, Response
+from telescore.core.models import Attempt, Blueprint, Paper, Question, Report, Response
 from telescore.storage.base import Store
 
 M = TypeVar("M", bound=BaseModel)
 
+QUESTIONS = "questions"
+BLUEPRINTS = "blueprints"
+CONFIG = "config"
+ACTIVE_BLUEPRINT = "active_blueprint"
+BATCH_LIMIT = 400  # Firestore allows 500 writes per batch; stay under it
 PAPERS = "papers"
 ATTEMPTS = "attempts"
 RESPONSES = "responses"
@@ -42,7 +51,46 @@ class FirestoreStore(Store):
     """
 
     def __init__(self, client: firestore.Client | None = None, project: str | None = None) -> None:
+        """Use the given client, or build one for the project."""
         self._db = client or firestore.Client(project=project)
+
+    def save_questions(self, questions: Sequence[Question]) -> None:
+        """Insert or overwrite questions by id, in batched writes."""
+        for start in range(0, len(questions), BATCH_LIMIT):
+            batch = self._db.batch()
+            for question in questions[start : start + BATCH_LIMIT]:
+                batch.set(self._db.collection(QUESTIONS).document(question.id), _to_doc(question))
+            batch.commit()
+
+    def list_questions(self) -> list[Question]:
+        """Return every question, sorted by id."""
+        return sorted((_from_doc(Question, s) for s in self._db.collection(QUESTIONS).stream()), key=lambda q: q.id)
+
+    def delete_questions(self, question_ids: Sequence[str]) -> None:
+        """Delete questions by id, in batched writes."""
+        for start in range(0, len(question_ids), BATCH_LIMIT):
+            batch = self._db.batch()
+            for question_id in question_ids[start : start + BATCH_LIMIT]:
+                batch.delete(self._db.collection(QUESTIONS).document(question_id))
+            batch.commit()
+
+    def save_blueprint(self, blueprint: Blueprint) -> None:
+        """Insert or overwrite a blueprint by blueprint_id."""
+        self._db.collection(BLUEPRINTS).document(blueprint.blueprint_id).set(_to_doc(blueprint))
+
+    def get_blueprint(self, blueprint_id: str) -> Blueprint | None:
+        """Return the blueprint, or None."""
+        snapshot = self._db.collection(BLUEPRINTS).document(blueprint_id).get()
+        return _from_doc(Blueprint, snapshot) if snapshot.exists else None
+
+    def set_active_blueprint(self, blueprint_id: str) -> None:
+        """Write config/active_blueprint."""
+        self._db.collection(CONFIG).document(ACTIVE_BLUEPRINT).set({"blueprint_id": blueprint_id})
+
+    def get_active_blueprint_id(self) -> str | None:
+        """Read config/active_blueprint, or None if it is not set."""
+        snapshot = self._db.collection(CONFIG).document(ACTIVE_BLUEPRINT).get()
+        return (snapshot.to_dict() or {}).get("blueprint_id") if snapshot.exists else None
 
     def save_paper(self, paper: Paper) -> None:
         """Insert or overwrite a paper by paper_id."""

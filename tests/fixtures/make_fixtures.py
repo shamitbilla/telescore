@@ -11,6 +11,8 @@ output is identical on every run.
 import json
 import math
 import random
+import struct
+import zlib
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -37,6 +39,7 @@ EXPECTED = {
     "U8": 1.3, "U9": 0.6, "U10": 1.6, "U11": 2.6, "U12": 1.8, "U13": 1.9, "U14": 1.4,
     "U15": 0.4, "U16": 1.9, "U17": 0.6, "U18": 1.2, "U19": 0.7, "U20": 0.4,
 }
+DIAGRAM_IDS = {"JM2024-27J1-Q03", "JM2025-22J1-Q22"}  # these fixture questions get a tiny PNG
 PATTERNS = ["Direct formula", "Graph reading", "Limiting case", "Two-step reasoning"]
 SUBTOPICS = ["Core ideas", "Applications"]
 
@@ -55,10 +58,11 @@ def build_bank(rng: random.Random) -> list[dict]:
             k = pattern_cycle[unit]
             pattern_cycle[unit] += 1
             is_num = number >= NUM_FROM
+            qid = f"{code}-Q{number:02d}"
             value = rng.randint(2, 90)
             bank.append(
                 {
-                    "id": f"{code}-Q{number:02d}",
+                    "id": qid,
                     "paper": paper,
                     "number": number,
                     "type": "NUM" if is_num else "MCQ",
@@ -69,8 +73,8 @@ def build_bank(rng: random.Random) -> list[dict]:
                     "chapter": UNITS[unit],
                     "subtopic": SUBTOPICS[k % len(SUBTOPICS)],
                     "pattern": PATTERNS[k % len(PATTERNS)],
-                    "has_diagram": False,
-                    "diagram": None,
+                    "has_diagram": qid in DIAGRAM_IDS,
+                    "diagram": f"diagrams/{qid}.png" if qid in DIAGRAM_IDS else None,
                 }
             )
     return bank
@@ -145,12 +149,26 @@ def build_blueprint(bank: list[dict]) -> dict:
     }
 
 
+def tiny_png() -> bytes:
+    """A valid 1x1 white PNG, built by hand so no image library is needed."""
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    header = struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)
+    pixels = zlib.compress(b"\x00\xff\xff\xff")
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", pixels) + chunk(b"IEND", b"")
+
+
 def main() -> None:
-    """Write both fixture files."""
+    """Write both fixture files and the fixture diagrams."""
     rng = random.Random(SEED)
     bank = build_bank(rng)
     (OUT / "question_bank_clean.json").write_text(json.dumps(bank, indent=2) + "\n", encoding="utf-8")
     (OUT / "blueprint.json").write_text(json.dumps(build_blueprint(bank), indent=2) + "\n", encoding="utf-8")
+    (OUT / "diagrams").mkdir(exist_ok=True)
+    for qid in sorted(DIAGRAM_IDS):
+        (OUT / "diagrams" / f"{qid}.png").write_bytes(tiny_png())
     print(f"wrote {len(bank)} questions and a {len(EXPECTED)}-chapter blueprint to {OUT}")
 
 

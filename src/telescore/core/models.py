@@ -18,6 +18,12 @@ from telescore.core.syllabus import is_unit_id
 
 MCQ_OPTION_COUNT = 4
 FRACTION_SUM_TOLERANCE = 0.02  # style fractions and chapter weights must sum to 1 within this
+DIAGRAM_SOURCE_PREFIX = "diagrams/"  # how diagram paths look in data/question_bank_clean.json
+
+
+def diagram_api_path(question_id: str) -> str:
+    """The URL path the API serves a question's diagram at; stored in Question.diagram."""
+    return f"/api/diagrams/{question_id}"
 
 
 def utc_now() -> datetime:
@@ -63,7 +69,10 @@ class Question(StrictModel):
     subtopic: str = Field(min_length=1)
     pattern: str = Field(min_length=1, description="Problem pattern; a paper never repeats one")
     has_diagram: bool
-    diagram: str | None = Field(default=None, description='"diagrams/<id>.png" or null')
+    diagram: str | None = Field(
+        default=None,
+        description='Source file: "diagrams/<id>.png". Stored: "/api/diagrams/<id>" (see diagram_api_path). Or null.',
+    )
 
     @field_validator("unit_id")
     @classmethod
@@ -86,8 +95,12 @@ class Question(StrictModel):
                 raise ValueError(f"NUM answer must be a number, got {self.answer!r}")
         if self.has_diagram != (self.diagram is not None):
             raise ValueError("has_diagram must be true exactly when diagram is set")
-        if self.diagram is not None and not self.diagram.startswith("diagrams/"):
-            raise ValueError(f'diagram must start with "diagrams/", got {self.diagram!r}')
+        if self.diagram is not None and not (
+            self.diagram.startswith(DIAGRAM_SOURCE_PREFIX) or self.diagram == diagram_api_path(self.id)
+        ):
+            raise ValueError(
+                f'diagram must be "{DIAGRAM_SOURCE_PREFIX}<file>" or "{diagram_api_path(self.id)}", got {self.diagram!r}'
+            )
         return self
 
     @property

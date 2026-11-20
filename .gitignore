@@ -23,3 +23,8 @@ build/
 
 # Windows download metadata (WSL)
 *:Zone.Identifier
+
+# Data stays out of git: real question bank, blueprint, diagrams and source PDFs.
+# Reference data lives in Firestore and Cloud Storage (scripts/seed_reference_data.py).
+data/
+*.pdf

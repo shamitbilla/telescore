@@ -1,10 +1,14 @@
 """End-to-end API tests over the fixtures and an in-memory store."""
 
-from pathlib import Path
+from dataclasses import replace
 
+import pytest
 from fastapi.testclient import TestClient
 
-from telescore.core.config import Settings
+from telescore.api.app import create_app
+from telescore.core.config import Settings, StoreBackend
+from telescore.core.errors import DataFileError
+from telescore.storage.memory import InMemoryStore
 
 TICKED = ["U2", "U5", "U11", "U12", "U13", "U16"]
 
@@ -30,7 +34,7 @@ def test_blueprint_is_teacher_view(client: TestClient) -> None:
 def test_create_paper_defaults(client: TestClient) -> None:
     created = _new_paper(client)
     paper = created["paper"]
-    assert len(paper["question_ids"]) == 10
+    assert len(paper["question_ids"]) == 5
     assert paper["class_id"] == "demo-class"
     assert isinstance(paper["seed"], int)
     assert created["student_url"] == f"/p/{paper['paper_id']}"
@@ -47,7 +51,7 @@ def test_second_paper_avoids_seen_questions(client: TestClient) -> None:
 def test_paper_errors(client: TestClient) -> None:
     assert client.post("/api/papers", json={"unit_ids": ["U99"]}).status_code == 422
     assert client.post("/api/papers", json={"unit_ids": []}).status_code == 422
-    assert client.post("/api/papers", json={"unit_ids": ["U15"], "n": 50}).status_code == 409
+    assert client.post("/api/papers", json={"unit_ids": ["U2"], "n": 11}).status_code == 422
     assert client.get("/api/papers/p-missing").status_code == 404
 
 
@@ -56,7 +60,7 @@ def test_student_paper_hides_answers(client: TestClient) -> None:
     response = client.get(f"/api/papers/{paper_id}")
     assert response.status_code == 200
     assert '"answer"' not in response.text and '"pattern"' not in response.text
-    assert response.json()["total_questions"] == 10
+    assert response.json()["total_questions"] == 5
 
 
 def test_full_attempt_flow(client: TestClient) -> None:
@@ -94,8 +98,22 @@ def test_attempt_errors(client: TestClient) -> None:
     assert client.post("/api/attempts/a-missing/submit").status_code == 404
 
 
-def test_diagrams_served(client: TestClient, settings: Settings) -> None:
-    (Path(settings.diagrams_dir) / "x.png").write_bytes(b"\x89PNG fake")
-    response = client.get("/diagrams/x.png")
-    assert response.status_code == 200 and response.content.startswith(b"\x89PNG")
-    assert client.get("/diagrams/missing.png").status_code == 404
+def test_diagrams_served_by_question_id(client: TestClient) -> None:
+    response = client.get("/api/diagrams/JM2024-27J1-Q03")
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "image/png"
+    assert response.content.startswith(b"\x89PNG")
+    assert client.get("/api/diagrams/JM2024-27J1-Q04").status_code == 404  # question without a diagram
+    assert client.get("/api/diagrams/no-such-question").status_code == 404
+
+
+def test_paper_never_fails_when_class_runs_out(client: TestClient) -> None:
+    for _ in range(12):  # far more than the fresh questions in two units
+        created = client.post("/api/papers", json={"unit_ids": ["U2", "U5"], "n": 10, "class_id": "12-C"})
+        assert created.status_code == 201
+    assert any("repeats" in note for note in created.json()["paper"]["notes"])
+
+
+def test_startup_fails_without_reference_data(settings: Settings) -> None:
+    with pytest.raises(DataFileError, match="seed_reference_data"):
+        create_app(settings=replace(settings, store_backend=StoreBackend.FIRESTORE), store=InMemoryStore())

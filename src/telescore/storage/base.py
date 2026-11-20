@@ -1,16 +1,58 @@
-"""The Store interface: every runtime record goes through it.
+"""The Store interface: every record goes through it.
+
+Two kinds of data:
+- Reference data, written by scripts/seed_reference_data.py and read once at startup:
+  questions, blueprints, and which blueprint is active.
+- Runtime records, written by the app: papers, attempts, responses, reports.
 
 Engine code depends only on this interface, so the backend (in-memory now, Firestore on
 Cloud Run, AlloyDB in production) can change without touching business logic.
 """
 
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
+from datetime import datetime
 
-from telescore.core.models import Attempt, Paper, Report, Response
+from telescore.core.models import Attempt, Blueprint, Paper, Question, Report, Response
 
 
 class Store(ABC):
-    """Persistence for papers, attempts, responses and reports."""
+    """Persistence for reference data and runtime records."""
+
+    # questions (reference data)
+    @abstractmethod
+    def save_questions(self, questions: Sequence[Question]) -> None:
+        """Insert or overwrite questions by id. Re-saving the same questions creates no duplicates."""
+
+    @abstractmethod
+    def list_questions(self) -> list[Question]:
+        """Return every question in the bank, sorted by id."""
+
+    @abstractmethod
+    def delete_questions(self, question_ids: Sequence[str]) -> None:
+        """Delete questions by id. Unknown ids are ignored."""
+
+    # blueprints (reference data)
+    @abstractmethod
+    def save_blueprint(self, blueprint: Blueprint) -> None:
+        """Insert or overwrite a blueprint by blueprint_id."""
+
+    @abstractmethod
+    def get_blueprint(self, blueprint_id: str) -> Blueprint | None:
+        """Return the blueprint, or None if it does not exist."""
+
+    @abstractmethod
+    def set_active_blueprint(self, blueprint_id: str) -> None:
+        """Point the app at a blueprint (config/active_blueprint)."""
+
+    @abstractmethod
+    def get_active_blueprint_id(self) -> str | None:
+        """Return the id of the blueprint in use, or None if none is set."""
+
+    def get_active_blueprint(self) -> Blueprint | None:
+        """Return the blueprint in use, or None if none is set or it is missing."""
+        blueprint_id = self.get_active_blueprint_id()
+        return self.get_blueprint(blueprint_id) if blueprint_id else None
 
     # papers
     @abstractmethod
@@ -57,6 +99,10 @@ class Store(ABC):
         """Return every report written for an attempt, oldest first."""
 
     # derived
-    def seen_question_ids(self, class_id: str) -> set[str]:
-        """Return every question id already used in a paper for this class."""
-        return {qid for paper in self.list_papers(class_id) for qid in paper.question_ids}
+    def question_last_seen(self, class_id: str) -> dict[str, datetime]:
+        """Return, for each question this class has had, when its most recent paper was made."""
+        last_seen: dict[str, datetime] = {}
+        for paper in self.list_papers(class_id):  # oldest first, so later papers overwrite
+            for question_id in paper.question_ids:
+                last_seen[question_id] = paper.created_at
+        return last_seen

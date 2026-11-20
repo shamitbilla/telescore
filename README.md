@@ -7,7 +7,7 @@ and students exactly where marks were lost and what to do next.
 Prototype scope: **JEE Main Physics**. Built on Google Cloud (Cloud Run, Firestore) with Google
 Gemini via the `google-genai` SDK.
 
-> Status: backend foundation (Phase 2). Frontend and deploy come next.
+> Status: backend foundation with Firestore and Cloud Storage (Phase 2B). Frontend and deploy come next.
 
 ## Pipeline
 
@@ -30,18 +30,35 @@ src/telescore/
   engine/    business logic, no HTTP: blueprint_view, paper_maker, test_runner
   storage/   Store interface (InMemoryStore, FirestoreStore) and data file loaders
   api/       FastAPI app: thin routes that call engine
+scripts/     seed_reference_data.py: data files -> Firestore + Cloud Storage
 tests/       pytest, mirrors src; tests/fixtures has synthetic data in the real formats
-data/        question_bank_clean.json, blueprint.json, diagrams/
+data/        local only, gitignored: question_bank_clean.json, blueprint.json, diagrams/
 ```
+
+## Where data lives
+
+| Data | Store | Written by |
+|---|---|---|
+| Questions | Firestore `questions/{question_id}` | seed script |
+| Blueprints | Firestore `blueprints/{blueprint_id}`, active one in `config/active_blueprint` | seed script |
+| Diagrams | private bucket `gs://telescore-diagrams-buildathon/diagrams/{question_id}`, served at `/api/diagrams/{question_id}` | seed script |
+| Papers, attempts, responses, reports | Firestore | the app |
+
+The app reads questions and the active blueprint once at startup and caches them.
 
 ## Run locally
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
 .venv/bin/pytest                                     # all tests
+# No cloud: in-memory store filled from the fixture files
 TELESCORE_DATA_DIR=tests/fixtures \
   .venv/bin/uvicorn --factory telescore.api.app:create_app --reload
-curl localhost:8000/api/health
+
+# Real data: seed once (safe to re-run), then run against Firestore and the bucket
+.venv/bin/python scripts/seed_reference_data.py
+TELESCORE_STORE=firestore TELESCORE_DIAGRAMS=gcs GOOGLE_CLOUD_PROJECT=telescore-buildathon \
+  .venv/bin/uvicorn --factory telescore.api.app:create_app
 ```
 
 Configuration is env vars only; see `.env.example`. Secrets are never in the repo.
@@ -52,9 +69,9 @@ Configuration is env vars only; see `.env.example`. Secrets are never in the rep
 |---|---|---|
 | GET | `/api/health` | liveness and loaded data summary |
 | GET | `/api/blueprint` | teacher view of the blueprint |
-| POST | `/api/papers` | make a paper: `{"unit_ids": [...], "n": 10, "class_id": "demo-class"}` |
+| POST | `/api/papers` | make a paper: `{"unit_ids": [...], "n": 5, "class_id": "demo-class"}` (n 1-10, class_id optional) |
 | GET | `/api/papers/{id}` | student-safe paper (no answers) |
 | POST | `/api/papers/{id}/attempts` | join with a nickname, returns `attempt_id` |
 | PUT | `/api/attempts/{id}/responses` | save answer, time_ms, answer_changes (idempotent) |
 | POST | `/api/attempts/{id}/submit` | lock the attempt (idempotent) |
-| GET | `/diagrams/{file}` | question diagrams |
+| GET | `/api/diagrams/{question_id}` | a question's diagram, read from the private bucket |

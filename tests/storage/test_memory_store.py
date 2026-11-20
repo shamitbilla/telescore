@@ -2,7 +2,7 @@
 
 from datetime import timedelta
 
-from telescore.core.models import Attempt, Paper, Report, Response, utc_now
+from telescore.core.models import Attempt, Blueprint, Paper, Question, Report, Response, utc_now
 from telescore.storage.memory import InMemoryStore
 
 
@@ -32,11 +32,31 @@ def test_list_papers_by_class_oldest_first(store: InMemoryStore) -> None:
     assert [p.paper_id for p in store.list_papers("demo-class")] == ["old", "new"]
 
 
-def test_seen_question_ids(store: InMemoryStore) -> None:
-    store.save_paper(_paper("p1", qids=["a", "b"]))
-    store.save_paper(_paper("p2", qids=["b", "c"]))
+def test_question_last_seen_uses_latest_paper(store: InMemoryStore) -> None:
+    old, new = _paper("p1", qids=["a", "b"], age=60), _paper("p2", qids=["b", "c"], age=5)
+    store.save_paper(new)
+    store.save_paper(old)
     store.save_paper(_paper("p3", class_id="12-B", qids=["z"]))
-    assert store.seen_question_ids("demo-class") == {"a", "b", "c"}
+    last_seen = store.question_last_seen("demo-class")
+    assert last_seen == {"a": old.created_at, "b": new.created_at, "c": new.created_at}
+
+
+def test_questions_upsert_and_delete(store: InMemoryStore, bank: list[Question]) -> None:
+    store.save_questions(bank[:3])
+    store.save_questions(bank[:3])
+    assert [q.id for q in store.list_questions()] == sorted(q.id for q in bank[:3])
+    store.delete_questions([bank[0].id, "unknown"])
+    assert len(store.list_questions()) == 2
+
+
+def test_active_blueprint(store: InMemoryStore, blueprint: Blueprint) -> None:
+    assert store.get_active_blueprint() is None
+    store.save_blueprint(blueprint)
+    assert store.get_active_blueprint() is None
+    store.set_active_blueprint(blueprint.blueprint_id)
+    assert store.get_active_blueprint() == blueprint
+    store.set_active_blueprint("missing")
+    assert store.get_active_blueprint() is None
 
 
 def test_returned_records_are_copies(store: InMemoryStore) -> None:
