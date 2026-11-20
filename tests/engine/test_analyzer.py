@@ -317,3 +317,44 @@ def test_question_type_marks_come_from_blueprint(blueprint: Blueprint) -> None:
     m = analyze(submission("a", [("c", 60), ("c", 60), ("c", 60), ("w", 60), ("c", 60)]), blueprint=no_negative_num)
     q4 = m.question_results[3]
     assert (q4.marks, q4.marks_lost) == (0, 4)
+
+
+# --------------------------------------------------------------------------- Phase 5 fixes
+
+
+def test_actions_always_include_the_top_fix_first_chapter(blueprint: Blueprint) -> None:
+    """Every c/w/s plan at slow and fast speed: Fix first and the 3 actions never disagree."""
+    import itertools
+
+    options = [(k, t) for k in "cws" for t in (60, 2)]
+    checked = 0
+    for plan in itertools.product(options, repeat=5):
+        m = analyze(submission("x", list(plan)), blueprint=blueprint, predict=False)
+        if not m.fix_first:
+            continue
+        top = m.fix_first[0].unit_id
+        assert any(i.unit_id == top for i in m.recoverable[:3]), plan
+        checked += 1
+    assert checked > 7000
+
+
+def test_top_chapter_action_when_its_marks_were_counted_under_guessing(blueprint: Blueprint) -> None:
+    # Guesser: the two fast wrong answers in U5 (Q1, Q2) go to the guessing action, yet U5 is Fix first.
+    m = analyze(submission("g", [("w", 2), ("w", 2), ("c", 60), ("c", 60), ("c", 60)]), blueprint=blueprint, predict=False)
+    assert m.fix_first[0].unit_id == "U5" and m.guessing.flagged
+    own = next(i for i in m.recoverable[:3] if i.unit_id == "U5")
+    assert own.cause.value == "topic" and own.questions == [1, 2]  # built from the chapter's own lost questions
+
+
+def test_slow_answer_is_never_a_fast_guess() -> None:
+    subs = [submission(x, [("c", 100)] * 5) for x in "abc"]  # median 100 s -> 30% = 30 s, capped at 15 s
+    assert rapid_thresholds(PAPER, subs)["Q1"] == (15.0, "median")
+
+
+def test_rushing_that_cost_no_marks_is_not_flagged_in_the_class_view(blueprint: Blueprint) -> None:
+    # Last two answers are fast and wrong: rushing is detected, but those marks count as guessing.
+    sub = submission("r", [("c", 60)] * 3 + [("w", 2)] * 2)
+    m = analyze(sub, blueprint=blueprint, predict=False)
+    assert m.rushing.flagged and m.marks_lost_rushing == 0
+    c = analyze_class(PAPER, [sub], BANK, blueprint)
+    assert c.rushers == [] and not c.students[0].rushing_flagged and c.students[0].guessing_flagged

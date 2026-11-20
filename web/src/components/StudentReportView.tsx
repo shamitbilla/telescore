@@ -289,7 +289,7 @@ function TimeChart({ m, t }: { m: StudentMetrics; t: Labels }) {
         {hasGuess && (
           <li className="flex items-center gap-1.5">
             <span className="h-2 w-2 rounded-full bg-ink" />
-            {t.timeGuessed}
+            {t.timeGuessedLegend}
           </li>
         )}
       </ul>

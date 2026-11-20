@@ -18,10 +18,9 @@ from enum import Enum
 from pydantic import BaseModel
 
 from telescore.core.models import Language
-from telescore.engine.analyzer import ClassMetrics, LossCause, StudentMetrics
+from telescore.engine.analyzer import MAX_ACTIONS, ClassMetrics, LossCause, StudentMetrics
 from telescore.engine.report_translations import join_words, label, last_questions_label, questions_label, students_label
 
-MAX_ACTIONS = 3
 
 
 class FactKind(str, Enum):

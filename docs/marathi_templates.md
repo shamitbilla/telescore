@@ -75,6 +75,7 @@ Keep every `{placeholder}` exactly as it is. Numbers stay as 0-9; chapter and to
 | `timeTitle` | Time per question | प्रत्येक प्रश्नाला लागलेला वेळ |
 | `timeNote` | Seconds spent on each question. A dot above a bar marks an answer given too fast to work out. | प्रत्येक प्रश्नावर घालवलेले सेकंद. बारवरचा ठिपका म्हणजे विचार न करता खूप लवकर दिलेले उत्तर. |
 | `timeGuessed` | Fast guess | घाईतला अंदाज |
+| `timeGuessedLegend` | Fast guess: answered much faster than classmates | घाईतला अंदाज: वर्गमित्रांपेक्षा खूप लवकर उत्तर दिले |
 | `timeRushed` | Rushed: {after} s each, against {before} s before | घाई: प्रत्येकी {after} सेकंद, आधी {before} सेकंद |
 | `timeBarLabel` | Question {n}: {seconds} seconds, {outcome} | प्रश्न {n}: {seconds} सेकंद, {outcome} |
 | `timeBarGuess` | , answered too fast | , खूप लवकर उत्तर दिले |

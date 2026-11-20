@@ -6,7 +6,8 @@ Per attempt (analyze_attempt -> StudentMetrics):
   Totals per chapter and per topic.
 - Fix-first list: chapter marks lost x blueprint weight, highest first.
 - Rapid guessing: an answer given faster than max(5 s, 30% of the median time other students
-  took on that question). With fewer than 3 answered times for a question, the bar is 8 s.
+  took on that question), and always under 15 s. With fewer than 3 answered times for a
+  question, the bar is 8 s.
 - Rushing: the last 40% of questions (by position) against the rest. Flagged when mean time
   per question falls below half AND accuracy falls by 25 points or more.
 - Skips and answer changes.
@@ -25,7 +26,7 @@ import hashlib
 import math
 import random
 import statistics
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum
 
@@ -39,6 +40,7 @@ RAPID_FLOOR_SECONDS = 5.0
 RAPID_MEDIAN_SHARE = 0.30
 RAPID_FIXED_SECONDS = 8.0
 RAPID_MIN_TIMES = 3  # answered times needed on a question before the median rule is used
+RAPID_CAP_SECONDS = 15.0  # an answer slower than this is never a fast guess, whatever the class did
 GUESSER_SHARE = 0.25  # a student is flagged when at least this share of the paper is rapid guesses
 
 # Rushing
@@ -52,6 +54,7 @@ MANY_SKIPS_SHARE = 0.30
 
 # Heaviest blueprint chapters not in the paper, suggested as next steps
 NEXT_CHAPTERS = 3
+MAX_ACTIONS = 3  # actions shown in a student report
 
 # Score prediction
 SIM_PAPERS = 2000
@@ -401,7 +404,7 @@ def rapid_thresholds(paper: Paper, submissions: Sequence[Submission]) -> dict[st
         if len(times) < RAPID_MIN_TIMES:
             thresholds[qid] = (RAPID_FIXED_SECONDS, "fixed")
         else:
-            bar = max(RAPID_FLOOR_SECONDS, RAPID_MEDIAN_SHARE * statistics.median(times))
+            bar = min(RAPID_CAP_SECONDS, max(RAPID_FLOOR_SECONDS, RAPID_MEDIAN_SHARE * statistics.median(times)))
             thresholds[qid] = (round(bar, 1), "median")
     return thresholds
 
@@ -622,10 +625,53 @@ def recoverable_marks(
                     share_of_next_paper_percent=share,
                 )
             )
-    return sorted(
-        items,
-        key=lambda i: (-i.marks, -(i.share_of_next_paper_percent or 0), unit_order(i.unit_id) if i.unit_id else -1),
-    )
+    def order(i: Recoverable) -> tuple[int, float, int]:
+        return (-i.marks, -(i.share_of_next_paper_percent or 0), unit_order(i.unit_id) if i.unit_id else -1)
+
+    items.sort(key=order)
+    return _with_fix_first_chapter(items, results, blueprint, order)
+
+
+def _with_fix_first_chapter(
+    items: list[Recoverable], results: Sequence[QuestionResult], blueprint: Blueprint, order: Callable[[Recoverable], tuple],
+) -> list[Recoverable]:
+    """Make sure the top 3 actions include the chapter that "Fix first" puts on top.
+
+    The report shows Fix first and 3 actions side by side, so they must agree. If the top
+    Fix-first chapter has no action in the top 3, its own action (the chapter or topic one)
+    takes the last place. If all its lost marks were already counted under guessing, rushing or
+    blanks, an action is built from its lost questions; those marks then count twice, which is
+    the one place where the "each mark once" rule gives way to the priority.
+    """
+    ranked = fix_first(chapter_results(results), blueprint)
+    if not ranked:
+        return items
+    top = ranked[0]
+    head, tail = items[:MAX_ACTIONS], items[MAX_ACTIONS:]
+    is_top = lambda i: i.unit_id == top.unit_id and i.cause in (LossCause.TOPIC, LossCause.CHAPTER)  # noqa: E731
+    if any(is_top(i) for i in head):
+        return items
+    own = next((i for i in tail if is_top(i)), None)
+    if own is not None:
+        tail.remove(own)
+    else:
+        lost = [r for r in results if r.unit_id == top.unit_id and r.marks_lost > 0]
+        topics: dict[str, list[QuestionResult]] = {}
+        for r in lost:
+            topics.setdefault(r.topic, []).append(r)
+        topic, in_topic = max(topics.items(), key=lambda kv: (len(kv[1]), sum(r.marks_lost for r in kv[1])))
+        members = in_topic if len(in_topic) >= 2 else lost
+        own = Recoverable(
+            cause=LossCause.TOPIC if len(in_topic) >= 2 else LossCause.CHAPTER,
+            marks=sum(r.marks_lost for r in members),
+            questions=[r.position for r in members],
+            unit_id=top.unit_id,
+            chapter=top.chapter,
+            topic=members[0].topic,
+            share_of_next_paper_percent=top.share_of_next_paper_percent,
+        )
+    head = sorted([*head[: MAX_ACTIONS - 1], own], key=order)
+    return [*head, *tail]
 
 
 def next_chapters(paper_units: set[str], blueprint: Blueprint, count: int = NEXT_CHAPTERS) -> list[NextChapter]:
@@ -854,7 +900,7 @@ def analyze_class(
             marks_lost_fast_wrong=m.marks_lost_fast_wrong,
             marks_lost_rushing=m.marks_lost_rushing,
             guessing_flagged=m.guessing.flagged,
-            rushing_flagged=m.rushing.flagged,
+            rushing_flagged=m.rushing.flagged and m.marks_lost_rushing > 0,  # a flag that cost nothing is not worth a talk
         )
         for i, (s, m) in enumerate(zip(submissions, metrics), start=1)
     ]

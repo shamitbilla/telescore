@@ -83,7 +83,7 @@ export function ResultsPanel({ paperId }: { paperId: string }) {
         <p className="mt-4 text-muted">No submissions yet. Results appear here as soon as a student submits.</p>
       )}
       {results && results.submissions > 0 && (
-        <div className="mt-6 space-y-8">
+        <div className="mt-6 min-w-0 space-y-8">
           <Heatmap metrics={results.metrics} />
           <div className="grid gap-6 lg:grid-cols-3">
             <Reteach metrics={results.metrics} />
@@ -131,12 +131,14 @@ function Summary({ results }: { results: PaperResults }) {
 
 function Heatmap({ metrics }: { metrics: ClassMetrics }) {
   return (
-    <section aria-labelledby="heatmap-title">
+    <section aria-labelledby="heatmap-title" className="min-w-0">
       <h3 id="heatmap-title" className="text-xl font-bold">
         Who got what right
       </h3>
       <p className="mt-1 text-sm text-muted">Each cell is right answers out of questions asked in that chapter. Chapters are in re-teach order: most urgent first.</p>
-      <div className="mt-3 overflow-x-auto">
+      {/* `relative` matters: the sr-only spans in the cells are absolutely positioned and would
+          otherwise escape this box and widen the whole page. Only this box scrolls sideways. */}
+      <div className="relative mt-3 max-w-full overflow-x-auto">
         <table className="w-full min-w-max border-separate border-spacing-0.5 text-sm">
           <caption className="sr-only">Right answers out of questions asked, per student and chapter</caption>
           <thead>
