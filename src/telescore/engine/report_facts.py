@@ -5,18 +5,21 @@ A fact is a value from the Analyzer's metrics with a name and a plain meaning, e
 Reports are written with {placeholders} such as {score}; code fills the values in.
 
 Nothing is computed here: every number is copied from StudentMetrics or ClassMetrics.
-This module only names values and turns lists into readable labels ("Questions 3 and 5").
+This module only names values and turns lists into readable labels ("Questions 3 and 5"),
+in the report language. Numbers are identical in every language; only the words change.
+Meanings stay in English: they are for Gemini, which writes English only.
 
 Facts have a kind. An action is "specific" when it refers to a fact of kind chapter, topic,
 question, behaviour or student (see engine.report_text.is_specific).
 """
 
-from collections.abc import Sequence
 from enum import Enum
 
 from pydantic import BaseModel
 
+from telescore.core.models import Language
 from telescore.engine.analyzer import ClassMetrics, LossCause, StudentMetrics
+from telescore.engine.report_translations import join_words, label, last_questions_label, questions_label, students_label
 
 MAX_ACTIONS = 3
 
@@ -46,25 +49,6 @@ class Fact(BaseModel):
 Facts = dict[str, Fact]
 
 
-def join_words(items: Sequence[str]) -> str:
-    """["a"] -> "a"; ["a", "b"] -> "a and b"; ["a", "b", "c"] -> "a, b and c"."""
-    items = list(items)
-    if len(items) <= 1:
-        return "".join(items)
-    return f"{', '.join(items[:-1])} and {items[-1]}"
-
-
-def questions_label(positions: Sequence[int]) -> str:
-    """[3] -> "Question 3"; [3, 5] -> "Questions 3 and 5"."""
-    word = "Question" if len(positions) == 1 else "Questions"
-    return f"{word} {join_words([str(p) for p in positions])}"
-
-
-def count_label(n: int, singular: str, plural: str) -> str:
-    """(1, "question", "questions") -> "1 question"; (2, ...) -> "2 questions"."""
-    return f"{n} {singular if n == 1 else plural}"
-
-
 def values(facts: Facts) -> dict[str, str | int | float]:
     """Placeholder name -> value, for filling and for storing with the report."""
     return {name: fact.value for name, fact in facts.items()}
@@ -73,8 +57,8 @@ def values(facts: Facts) -> dict[str, str | int | float]:
 # --------------------------------------------------------------------------- student
 
 
-def student_facts(m: StudentMetrics) -> Facts:
-    """Every fact a student report may use. Facts for behaviour that did not happen are left out."""
+def student_facts(m: StudentMetrics, lang: Language = Language.EN) -> Facts:
+    """Every fact a student report may use, with labels in `lang`. Facts for behaviour that did not happen are left out."""
     f: Facts = {
         "score": Fact(value=m.score, meaning="marks scored on this test"),
         "max_score": Fact(value=m.max_score, meaning="highest possible marks on this test"),
@@ -101,7 +85,7 @@ def student_facts(m: StudentMetrics) -> Facts:
     if m.rushing.flagged:
         r = m.rushing
         f["rushing_last_label"] = Fact(
-            value="last question" if r.last_questions == 1 else f"last {r.last_questions} questions",
+            value=last_questions_label(r.last_questions, lang),
             meaning="the rushed part at the end of the test", kind=FactKind.BEHAVIOUR,
         )  # fmt: skip
         f["rushing_time_before_s"] = Fact(value=r.early_mean_time_s, meaning="average seconds per question before the rushed part", kind=FactKind.BEHAVIOUR)
@@ -111,15 +95,15 @@ def student_facts(m: StudentMetrics) -> Facts:
         f["marks_lost_rushing"] = Fact(value=m.marks_lost_rushing, meaning="marks lost in the rushed part", kind=FactKind.BEHAVIOUR)
     if m.many_skips:
         blanks = [q.position for q in m.question_results if q.outcome.value == "skipped"]
-        f["skipped_questions"] = Fact(value=questions_label(blanks), meaning="the questions left blank", kind=FactKind.QUESTION)
+        f["skipped_questions"] = Fact(value=questions_label(blanks, lang), meaning="the questions left blank", kind=FactKind.QUESTION)
         f["marks_lost_skips"] = Fact(value=m.marks_lost_skips, meaning="marks lost on blank questions", kind=FactKind.BEHAVIOUR)
     wrong_positions = [q.position for q in m.question_results if q.outcome.value == "wrong"]
     if wrong_positions:
-        f["wrong_questions"] = Fact(value=questions_label(wrong_positions), meaning="the questions answered wrong", kind=FactKind.QUESTION)
+        f["wrong_questions"] = Fact(value=questions_label(wrong_positions, lang), meaning="the questions answered wrong", kind=FactKind.QUESTION)
 
     for i, item in enumerate(m.recoverable[:MAX_ACTIONS], start=1):
         f[f"action_{i}_marks"] = Fact(value=item.marks, meaning=f"marks action {i} would win back ({item.cause.value})")
-        f[f"action_{i}_questions"] = Fact(value=questions_label(item.questions), meaning=f"questions behind action {i}", kind=FactKind.QUESTION)
+        f[f"action_{i}_questions"] = Fact(value=questions_label(item.questions, lang), meaning=f"questions behind action {i}", kind=FactKind.QUESTION)
         if item.cause in (LossCause.TOPIC, LossCause.CHAPTER):
             f[f"action_{i}_chapter"] = Fact(value=item.chapter or "", meaning=f"chapter of action {i}", kind=FactKind.CHAPTER)
             f[f"action_{i}_topic"] = Fact(value=item.topic or "", meaning=f"topic of action {i}", kind=FactKind.TOPIC)
@@ -135,11 +119,13 @@ def student_facts(m: StudentMetrics) -> Facts:
 # --------------------------------------------------------------------------- class
 
 
-def class_facts(m: ClassMetrics) -> Facts:
-    """Every fact a class report may use. Students appear only as labels ("Student 2")."""
+def class_facts(m: ClassMetrics, lang: Language = Language.EN) -> Facts:
+    """Every fact a class report may use, with labels in `lang`. Students appear only as labels ("Student 2")."""
+    guessers = [label("student", lang, n=s.number) for s in m.students if s.guessing_flagged]
+    rushers = [label("student", lang, n=s.number) for s in m.students if s.rushing_flagged]
     f: Facts = {
         "submissions": Fact(value=m.submissions, meaning="students who submitted"),
-        "submissions_label": Fact(value=count_label(m.submissions, "student", "students"), meaning="students who submitted, as words"),
+        "submissions_label": Fact(value=students_label(m.submissions, lang), meaning="students who submitted, as words"),
         "mean_score": Fact(value=m.mean_score, meaning="class average score"),
         "max_score": Fact(value=m.max_score, meaning="highest possible marks on this test"),
         "highest_score": Fact(value=m.highest_score, meaning="best score in the class"),
@@ -151,16 +137,16 @@ def class_facts(m: ClassMetrics) -> Facts:
         f["reteach_marks_lost"] = Fact(value=m.reteach.marks_lost_total, meaning="marks the class lost in reteach_chapter")
         f["reteach_accuracy_percent"] = Fact(value=m.reteach.class_accuracy_percent, meaning="percent right in reteach_chapter")
         f["reteach_share_percent"] = Fact(value=m.reteach.share_of_next_paper_percent, meaning="percent of the real paper reteach_chapter is expected to be")
-    if m.guessers:
-        f["guessers"] = Fact(value=join_words(m.guessers), meaning="students flagged for fast guessing", kind=FactKind.STUDENT)
+    if guessers:
+        f["guessers"] = Fact(value=join_words(guessers, lang), meaning="students flagged for fast guessing", kind=FactKind.STUDENT)
         f["marks_lost_guessing"] = Fact(value=m.marks_lost_guessing_total, meaning="marks those students lost on fast wrong answers", kind=FactKind.BEHAVIOUR)
-    if m.rushers:
-        f["rushers"] = Fact(value=join_words(m.rushers), meaning="students flagged for rushing the end", kind=FactKind.STUDENT)
+    if rushers:
+        f["rushers"] = Fact(value=join_words(rushers, lang), meaning="students flagged for rushing the end", kind=FactKind.STUDENT)
         f["marks_lost_rushing"] = Fact(value=m.marks_lost_rushing_total, meaning="marks those students lost in their rushed last part", kind=FactKind.BEHAVIOUR)
     if m.hardest_question:
         h = m.hardest_question
-        f["hardest_question"] = Fact(value=f"Question {h.position}", meaning="the question most students got wrong", kind=FactKind.QUESTION)
-        f["hardest_question_wrong"] = Fact(value=count_label(h.wrong, "student", "students"), meaning="how many got hardest_question wrong, as words")
+        f["hardest_question"] = Fact(value=questions_label([h.position], lang), meaning="the question most students got wrong", kind=FactKind.QUESTION)
+        f["hardest_question_wrong"] = Fact(value=students_label(h.wrong, lang), meaning="how many got hardest_question wrong, as words")
         f["hardest_question_topic"] = Fact(value=h.topic, meaning="topic of hardest_question", kind=FactKind.TOPIC)
         f["hardest_question_chapter"] = Fact(value=h.chapter, meaning="chapter of hardest_question", kind=FactKind.CHAPTER)
         f["hardest_question_marks_lost"] = Fact(value=h.marks_lost_total, meaning="marks the class lost on hardest_question")

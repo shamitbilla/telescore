@@ -1,0 +1,307 @@
+"""Report text: placeholder filling, the checks, every rule-based situation, both languages,
+and the rule-based report being stored first and then upgraded by Gemini."""
+
+import re
+from collections import Counter
+
+import pytest
+
+from telescore.core.models import Language, ReportContent, ReportPath, UpgradeStatus
+from telescore.engine.analyzer import ClassMetrics, StudentMetrics, Submission, analyze_class
+from telescore.engine.report_facts import Fact, FactKind, class_facts, student_facts
+from telescore.engine.report_rules import Situation, class_draft, student_draft, student_situation
+from telescore.engine.report_text import fill, format_value, placeholders, problems
+from telescore.engine.report_translations import TEMPLATES, join_words, questions_label, students_label
+from telescore.engine.report_writer import (
+    gemini_rewrite,
+    rule_based_class_report,
+    rule_based_student_report,
+)
+from telescore.storage.data_files import load_blueprint
+from tests.conftest import FIXTURES
+from tests.engine.test_analyzer import BANK, PAPER, analyze, submission
+from tests.fakes import FakeGemini
+
+BLUEPRINT = load_blueprint(FIXTURES / "blueprint.json")
+NUMBER = re.compile(r"\d+(?:\.\d+)?")
+
+# One hand-made attempt per situation: (outcome c/w/s, seconds) for each of the 5 questions.
+PLANS: dict[Situation, list[tuple[str, float]]] = {
+    Situation.ALL_CORRECT: [("c", 60)] * 5,
+    Situation.GUESSING: [("c", 60)] + [("w", 2)] * 4,
+    Situation.RUSHING: [("c", 90)] * 3 + [("w", 10)] * 2,
+    Situation.MANY_SKIPS: [("s", 60)] * 3 + [("c", 60)] * 2,
+    Situation.TOPIC_CLUSTER: [("w", 60), ("w", 60), ("c", 60), ("c", 60), ("c", 60)],
+    Situation.STRONG_ONE_WEAK: [("c", 60)] * 4 + [("w", 60)],
+    Situation.MIXED: [("c", 60), ("w", 60), ("c", 60), ("w", 60), ("c", 60)],
+}
+
+
+def metrics_for(situation: Situation) -> StudentMetrics:
+    """Analyzer metrics for the situation's hand-made attempt."""
+    return analyze(submission(situation.value, PLANS[situation]), blueprint=BLUEPRINT, predict=False)
+
+
+def class_for(plans: list[list[tuple[str, float]]]) -> ClassMetrics:
+    """Class metrics for a list of hand-made attempts."""
+    subs: list[Submission] = [submission(f"a{i}", plan) for i, plan in enumerate(plans, start=1)]
+    return analyze_class(PAPER, subs, BANK, BLUEPRINT)
+
+
+def numbers(text: str) -> Counter[str]:
+    """Every number written in a text, as a multiset."""
+    return Counter(NUMBER.findall(text))
+
+
+def facts(**values: str | int | float) -> dict[str, Fact]:
+    """Facts for the check tests: strings ending in "chapter" are chapters, the rest numbers."""
+    return {
+        k: Fact(value=v, meaning=k, kind=FactKind.CHAPTER if k.endswith("chapter") else FactKind.NUMBER)
+        for k, v in values.items()
+    }
+
+
+# --------------------------------------------------------------------------- filling
+
+
+def test_fill_replaces_every_placeholder() -> None:
+    f = facts(score=12, max_score=20, top_chapter="Kinematics")
+    draft = ReportContent(
+        headline="You scored {score} out of {max_score}.",
+        actions=["Revisit {top_chapter}.", "Then {top_chapter} again.", "{score} is a start in {top_chapter}."],
+    )
+    filled = fill(draft, f)
+    assert filled.headline == "You scored 12 out of 20."
+    assert filled.actions[0] == "Revisit Kinematics."
+    assert not any("{" in t for t in [filled.headline, *filled.actions])
+
+
+@pytest.mark.parametrize(("value", "shown"), [(7.0, "7"), (7.25, "7.2"), (7.26, "7.3"), (12, "12"), ("Optics", "Optics")])
+def test_format_value(value: str | int | float, shown: str) -> None:
+    assert format_value(value) == shown
+
+
+def test_placeholders_in_order() -> None:
+    assert placeholders("{a} and {b_c} then {a}") == ["a", "b_c", "a"]
+
+
+# --------------------------------------------------------------------------- checks
+
+
+def _one(text: str, action: str = "Revisit {top_chapter}.") -> ReportContent:
+    return ReportContent(headline=text, actions=[action, "Then {top_chapter}.", "Finally {top_chapter}."])
+
+
+F = facts(score=12, max_score=20, top_chapter="Kinematics")
+
+
+def test_clean_draft_passes() -> None:
+    assert problems(_one("You scored {score} out of {max_score}."), F) == []
+
+
+@pytest.mark.parametrize("text", ["You scored 12 out of {max_score}.", "Score: {score}/20", "गुण १२", "Lost 4.5 marks"])
+def test_digits_are_rejected(text: str) -> None:
+    assert any("writes a number" in p for p in problems(_one(text), F))
+
+
+@pytest.mark.parametrize(
+    "advice",
+    ["Practice more in {top_chapter}.", "Keep improving {top_chapter}!", "Study harder on {top_chapter}.",
+     "Work hard on {top_chapter}.", "Stay focused in {top_chapter}.", "Revise everything, then {top_chapter}."],
+)  # fmt: skip
+def test_generic_advice_is_rejected(advice: str) -> None:
+    assert any("generic advice" in p for p in problems(_one("Fine {score}.", advice), F))
+
+
+def test_vague_action_is_rejected() -> None:
+    issues = problems(_one("Fine {score}.", "Look at your mistakes carefully."), F)
+    assert issues == ["action 1 does not name a chapter, topic, question or behaviour from the facts"]
+
+
+def test_action_naming_a_chapter_in_words_is_specific() -> None:
+    assert problems(_one("Fine {score}.", "Go back to kinematics tonight."), F) == []
+
+
+def test_unknown_placeholder_field_name_and_bad_braces_are_rejected() -> None:
+    issues = problems(_one("You scored {points} and top_chapter {score"), F)
+    assert any("unknown placeholders: {points}" in p for p in issues)
+    assert any("field names as words: top_chapter" in p for p in issues)
+    assert any("malformed placeholder" in p for p in issues)
+
+
+# --------------------------------------------------------------------------- situations
+
+
+def test_every_situation_is_covered() -> None:
+    assert set(PLANS) == set(Situation)
+
+
+@pytest.mark.parametrize("situation", list(Situation))
+def test_situation_is_detected(situation: Situation) -> None:
+    assert student_situation(metrics_for(situation)) is situation
+
+
+@pytest.mark.parametrize("lang", list(Language))
+@pytest.mark.parametrize("situation", list(Situation))
+def test_rule_based_report_per_situation(situation: Situation, lang: Language) -> None:
+    m = metrics_for(situation)
+    f = student_facts(m, lang)
+    draft, found = student_draft(m, f, lang)
+    assert found is situation
+    assert draft.headline == TEMPLATES[f"student.headline.{situation.value}"][lang]
+    assert problems(draft, f) == []  # the rules pass the same checks Gemini must pass
+    written = rule_based_student_report(m, lang)
+    assert written.path is ReportPath.RULES and len(written.content.actions) == 3
+    assert f"{m.score}" in written.content.headline and f"{m.max_score}" in written.content.headline
+
+
+def test_actions_follow_the_biggest_causes() -> None:
+    guessing = rule_based_student_report(metrics_for(Situation.GUESSING)).content
+    assert guessing.actions[0].startswith("Stop guessing") and "20 marks: 4 of 4 were wrong" in guessing.actions[0]
+    rushing = rule_based_student_report(metrics_for(Situation.RUSHING)).content
+    assert rushing.actions[0].startswith("Pace the end") and "last 2 questions" in rushing.actions[0]
+    skips = rule_based_student_report(metrics_for(Situation.MANY_SKIPS)).content
+    assert skips.actions[0].startswith("Have a go at Questions 1, 2 and 3")
+
+
+@pytest.mark.parametrize("lang", list(Language))
+@pytest.mark.parametrize(
+    "plans",
+    [
+        [[("c", 60)] * 5],  # one submission
+        [[("c", 60)] * 5, [("c", 50)] * 5],  # all right
+        [[("c", 60)] * 5, [("c", 60)] + [("w", 2)] * 4, [("c", 90)] * 3 + [("w", 10)] * 2],  # mixed class
+    ],
+)
+def test_rule_based_class_report(plans: list[list[tuple[str, float]]], lang: Language) -> None:
+    m = class_for(plans)
+    f = class_facts(m, lang)
+    assert problems(class_draft(m, f, lang), f) == []
+    assert len(rule_based_class_report(m, lang).content.actions) == 3
+
+
+def test_class_report_names_guessers_and_rushers_by_label() -> None:
+    m = class_for([[("c", 60)] * 5, [("c", 60)] + [("w", 2)] * 4, [("c", 90)] * 3 + [("w", 10)] * 2])
+    en = " ".join(rule_based_class_report(m).content.actions)
+    mr = " ".join(rule_based_class_report(m, Language.MR).content.actions)
+    assert "Student 2" in en and "विद्यार्थी 2" in mr
+    assert "nick-" not in en + mr
+
+
+# --------------------------------------------------------------------------- languages
+
+
+def test_every_template_has_both_languages_with_the_same_placeholders() -> None:
+    for key, text in TEMPLATES.items():
+        assert set(text) == set(Language), key
+        assert sorted(placeholders(text[Language.EN])) == sorted(placeholders(text[Language.MR])), key
+        assert set(re.findall(r"\{(\w+)\}", text[Language.EN])) == set(re.findall(r"\{(\w+)\}", text[Language.MR])), key
+
+
+def test_templates_write_no_digits_and_marathi_is_devanagari() -> None:
+    for key, text in TEMPLATES.items():
+        for lang in Language:
+            assert not re.search(r"\d", re.sub(r"\{\w+\}", "", text[lang])), (key, lang)
+        assert re.search(r"[ऀ-ॿ]", text[Language.MR]), key
+
+
+@pytest.mark.parametrize("situation", list(Situation))
+def test_both_languages_fill_identical_numbers(situation: Situation) -> None:
+    m = metrics_for(situation)
+    en = rule_based_student_report(m, Language.EN).content
+    mr = rule_based_student_report(m, Language.MR).content
+    for en_text, mr_text in zip([en.headline, *en.actions], [mr.headline, *mr.actions], strict=True):
+        assert numbers(en_text) == numbers(mr_text), (en_text, mr_text)
+    en_facts = student_facts(m, Language.EN)
+    mr_facts = student_facts(m, Language.MR)
+    assert en_facts.keys() == mr_facts.keys()
+    for name, fact in en_facts.items():
+        if fact.kind in (FactKind.NUMBER, FactKind.CHAPTER, FactKind.TOPIC) or not isinstance(fact.value, str):
+            assert mr_facts[name].value == fact.value, name
+
+
+def test_class_languages_fill_identical_numbers() -> None:
+    m = class_for([[("c", 60)] * 5, [("c", 60)] + [("w", 2)] * 4, [("c", 90)] * 3 + [("w", 10)] * 2])
+    en = rule_based_class_report(m, Language.EN).content
+    mr = rule_based_class_report(m, Language.MR).content
+    for en_text, mr_text in zip([en.headline, *en.actions], [mr.headline, *mr.actions], strict=True):
+        assert numbers(en_text) == numbers(mr_text), (en_text, mr_text)
+
+
+def test_labels_in_both_languages() -> None:
+    assert questions_label([3]) == "Question 3"
+    assert questions_label([3, 5, 7]) == "Questions 3, 5 and 7"
+    assert questions_label([3, 5], Language.MR) == "प्रश्न 3 आणि 5"
+    assert students_label(1) == "1 student" and students_label(2) == "2 students"
+    assert students_label(2, Language.MR) == "2 विद्यार्थी"
+    assert join_words(["a"]) == "a" and join_words([]) == ""
+
+
+def test_marathi_doc_is_up_to_date() -> None:
+    from scripts.export_marathi_templates import DOC, render
+
+    assert DOC.read_text(encoding="utf-8") == render(), "run python scripts/export_marathi_templates.py"
+
+
+# --------------------------------------------------------------------------- Gemini upgrade
+
+
+def _rewrite(headline: str, actions: list[str] | None = None) -> ReportContent:
+    return ReportContent(headline=headline, actions=actions or ["Revisit {top_chapter}."] * 3)
+
+
+def test_gemini_rewrite_is_checked_and_filled() -> None:
+    rules = rule_based_student_report(metrics_for(Situation.MIXED))
+    gemini = FakeGemini(_rewrite("Nice work: {score} of {max_score}."))
+    written = gemini_rewrite(gemini, rules, "a student", "t")
+    assert written is not None and written.path is ReportPath.GEMINI
+    assert written.content.headline == "Nice work: 10 of 20."
+    assert "{score}" in written.draft.headline  # the stored draft keeps the placeholders
+
+
+def test_gemini_rewrite_with_digits_is_regenerated_then_kept() -> None:
+    rules = rule_based_student_report(metrics_for(Situation.MIXED))
+    gemini = FakeGemini(_rewrite("You scored 10 of 20."), _rewrite("You scored {score} of {max_score}."))
+    written = gemini_rewrite(gemini, rules, "a student", "t")
+    assert written is not None and written.path is ReportPath.GEMINI_RETRY
+    assert "writes a number itself" in gemini.calls[1][0]  # the reasons go back to Gemini
+
+
+def test_gemini_generic_advice_twice_keeps_rules() -> None:
+    rules = rule_based_student_report(metrics_for(Situation.MIXED))
+    gemini = FakeGemini(_rewrite("{score} points.", ["Practice more, {top_chapter}."] * 3))
+    assert gemini_rewrite(gemini, rules, "a student", "t") is None
+    assert len(gemini.calls) == 2
+
+
+def test_rules_first_then_upgrade(store, bank, blueprint) -> None:  # type: ignore[no-untyped-def]
+    """create_student_report stores the rule-based text at once; the upgrade replaces it."""
+    from telescore.core.models import Attempt, AttemptStatus, Paper, Response
+    from telescore.engine.report_service import (
+        ReportContext,
+        SubmissionLoader,
+        create_student_report,
+        upgrade_student_report,
+    )
+
+    questions = bank[:3]
+    paper = Paper(paper_id="p1", class_id="c", blueprint_id=blueprint.blueprint_id, unit_ids=sorted({q.unit_id for q in questions}),
+                  question_ids=[q.id for q in questions], seed=1, allocation={})  # fmt: skip
+    store.save_paper(paper)
+    store.save_attempt(Attempt(attempt_id="a1", paper_id="p1", nickname="Rocket", status=AttemptStatus.SUBMITTED))
+    for q in questions:
+        store.save_response(Response(attempt_id="a1", question_id=q.id, answer=q.answer, time_ms=40_000, answer_changes=0))
+    gemini = FakeGemini()
+    ctx = ReportContext(store=store, bank={q.id: q for q in bank}, blueprint=blueprint, gemini=gemini,
+                        loader=SubmissionLoader(store))  # fmt: skip
+
+    first = create_student_report(ctx, "a1")
+    assert first.path is ReportPath.RULES and first.upgrade is UpgradeStatus.PENDING
+    assert gemini.calls == []  # no model call before the report exists
+    assert first.content == rule_based_student_report(StudentMetrics.model_validate(first.metrics)).content
+
+    upgraded = upgrade_student_report(ctx, "a1")
+    assert upgraded.path is ReportPath.GEMINI and upgraded.upgrade is UpgradeStatus.DONE
+    assert upgraded.content.headline.startswith("Gemini: ")
+    assert upgraded.metrics == first.metrics and upgraded.facts == first.facts
+    assert all("Rocket" not in prompt for prompt, _ in gemini.calls)

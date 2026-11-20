@@ -332,6 +332,13 @@ class ReportContent(BaseModel):
     actions: list[str] = Field(min_length=3, max_length=3, description="Exactly 3 specific next steps")
 
 
+class Language(str, Enum):
+    """Report language. English reports may be rewritten by Gemini; Marathi is rule-based only."""
+
+    EN = "en"
+    MR = "mr"
+
+
 class ReportKind(str, Enum):
     """Who a report is about."""
 

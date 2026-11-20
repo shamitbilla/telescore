@@ -8,6 +8,10 @@
   (engine.report_text), regenerates once with the reasons, and otherwise keeps the rule-based
   report. Code fills in the values.
 
+Languages: the rule-based report exists in English and Marathi (engine.report_translations).
+The Gemini rewrite is English only; a Marathi reader always gets the rule-based Marathi text,
+filled with the same numbers.
+
 Gemini never sees nicknames or ids, and never writes a number.
 Report writing uses thinking level "minimal" (fast) and a 180 s limit for the whole rewrite.
 """
@@ -20,7 +24,7 @@ from typing import Protocol, TypeVar
 from pydantic import BaseModel
 
 from telescore.core.errors import GeminiError, GeminiRequestError, GeminiUnavailableError
-from telescore.core.models import ReportContent, ReportPath
+from telescore.core.models import Language, ReportContent, ReportPath
 from telescore.engine.analyzer import ClassMetrics, StudentMetrics
 from telescore.engine.report_facts import Facts, FactKind, class_facts, student_facts
 from telescore.engine.report_rules import class_draft, student_draft
@@ -73,17 +77,17 @@ def _checked(draft: ReportContent, facts: Facts, path: ReportPath) -> WrittenRep
     return WrittenReport(draft=draft, content=fill(draft, facts), facts=facts, path=path)
 
 
-def rule_based_student_report(metrics: StudentMetrics) -> WrittenReport:
-    """The main student report, written by code from the facts."""
-    facts = student_facts(metrics)
-    draft, _ = student_draft(metrics, facts)
+def rule_based_student_report(metrics: StudentMetrics, lang: Language = Language.EN) -> WrittenReport:
+    """The main student report in `lang`, written by code from the facts. Instant, no model call."""
+    facts = student_facts(metrics, lang)
+    draft, _ = student_draft(metrics, facts, lang)
     return _checked(draft, facts, ReportPath.RULES)
 
 
-def rule_based_class_report(metrics: ClassMetrics) -> WrittenReport:
-    """The main class report, written by code from the facts."""
-    facts = class_facts(metrics)
-    return _checked(class_draft(metrics, facts), facts, ReportPath.RULES)
+def rule_based_class_report(metrics: ClassMetrics, lang: Language = Language.EN) -> WrittenReport:
+    """The main class report in `lang`, written by code from the facts. Instant, no model call."""
+    facts = class_facts(metrics, lang)
+    return _checked(class_draft(metrics, facts, lang), facts, ReportPath.RULES)
 
 
 # --------------------------------------------------------------------------- Gemini rewrite

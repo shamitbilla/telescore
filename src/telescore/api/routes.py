@@ -8,7 +8,7 @@ from fastapi.responses import Response as HttpResponse
 from pydantic import BaseModel, Field
 
 from telescore.core.errors import ConflictError, NotFoundError
-from telescore.core.models import Paper, QuestionType, Report, ReportContent, ReportPath, UpgradeStatus
+from telescore.core.models import Language, Paper, QuestionType, Report, ReportContent, ReportPath, UpgradeStatus
 from telescore.engine.analyzer import ClassMetrics, StudentMetrics
 from telescore.engine.blueprint_view import BlueprintView
 from telescore.engine.paper_maker import DEFAULT_CLASS_ID, DEFAULT_QUESTION_COUNT, MAX_QUESTION_COUNT, make_paper
@@ -22,6 +22,7 @@ from telescore.engine.report_service import (
     upgrade_is_lost,
     upgrade_student_report,
 )
+from telescore.engine.report_writer import rule_based_class_report, rule_based_student_report
 from telescore.engine.test_runner import (
     NICKNAME_MAX_LENGTH,
     ResponseInput,
@@ -121,8 +122,9 @@ class StudentReportResponse(BaseModel):
     `upgrade` is "pending", poll again: Gemini's rewrite replaces `report` when it passes the checks."""
 
     attempt_id: str
-    path: ReportPath = Field(description="rules, gemini or gemini_retry")
-    upgrade: UpgradeStatus
+    language: Language = Field(description="Language of `report`; Marathi is always the rule-based text")
+    path: ReportPath = Field(description="rules, gemini or gemini_retry (who wrote the text shown)")
+    upgrade: UpgradeStatus = Field(description="Progress of the English Gemini rewrite")
     metrics: StudentMetrics
     report: ReportContent
 
@@ -140,6 +142,7 @@ class ClassReportResponse(BaseModel):
     """The class report and the metrics its text was built from."""
 
     paper_id: str
+    language: Language
     path: ReportPath
     upgrade: UpgradeStatus
     submissions: int = Field(description="Submissions the report is based on")
@@ -249,12 +252,25 @@ def _start_class_upgrade(state: AppState, paper_id: str) -> None:
 
 
 @router.get("/attempts/{attempt_id}/report")
-def get_student_report(attempt_id: str, state: State) -> StudentReportResponse:
-    """The student's report: rule-based at once, replaced by Gemini's rewrite when it is ready."""
+def get_student_report(attempt_id: str, state: State, lang: Language = Language.EN) -> StudentReportResponse:
+    """The student's report: rule-based at once, replaced by Gemini's rewrite when it is ready.
+
+    lang=mr returns the rule-based Marathi report straight away (written by code, no model call),
+    with the same numbers as the English one."""
     submitted_attempt_paper(state.store, attempt_id)  # 404 / 409 before any work
     report = create_student_report(state.reports, attempt_id)
     if upgrade_is_lost(report):
         report = mark_upgrade_failed(state.store, report)
+    metrics = StudentMetrics.model_validate(report.metrics)
+    if lang is not Language.EN:
+        return StudentReportResponse(
+            attempt_id=attempt_id,
+            language=lang,
+            path=ReportPath.RULES,
+            upgrade=report.upgrade,
+            metrics=metrics,
+            report=rule_based_student_report(metrics, lang).content,
+        )
     if report.upgrade is UpgradeStatus.PENDING:
         state.jobs.wait(
             f"student:{attempt_id}", lambda: upgrade_student_report(state.reports, attempt_id), UPGRADE_WAIT_SECONDS
@@ -262,6 +278,7 @@ def get_student_report(attempt_id: str, state: State) -> StudentReportResponse:
         report = create_student_report(state.reports, attempt_id)
     return StudentReportResponse(
         attempt_id=attempt_id,
+        language=Language.EN,
         path=report.path,
         upgrade=report.upgrade,
         metrics=StudentMetrics.model_validate(report.metrics),
@@ -269,15 +286,18 @@ def get_student_report(attempt_id: str, state: State) -> StudentReportResponse:
     )
 
 
-def _class_report_response(report: Report) -> ClassReportResponse:
-    """Shape a stored class report for the API."""
+def _class_report_response(report: Report, lang: Language = Language.EN) -> ClassReportResponse:
+    """Shape a stored class report for the API; other languages get the rule-based text."""
+    metrics = ClassMetrics.model_validate(report.metrics)
+    english = lang is Language.EN
     return ClassReportResponse(
         paper_id=report.subject_id,
-        path=report.path,
+        language=lang,
+        path=report.path if english else ReportPath.RULES,
         upgrade=report.upgrade,
         submissions=len(report.based_on),
-        report=report.content,
-        metrics=ClassMetrics.model_validate(report.metrics),
+        report=report.content if english else rule_based_class_report(metrics, lang).content,
+        metrics=metrics,
     )
 
 
@@ -294,7 +314,7 @@ def _current_class_report(
 
 
 @router.get("/papers/{paper_id}/results")
-def get_paper_results(paper_id: str, state: State) -> PaperResults:
+def get_paper_results(paper_id: str, state: State, lang: Language = Language.EN) -> PaperResults:
     """Submissions so far, live class metrics and the class report (the teacher's panel polls this)."""
     metrics, in_progress, based_on = class_metrics(state.reports, paper_id)
     report = _current_class_report(state, paper_id, (metrics, based_on))
@@ -307,17 +327,17 @@ def get_paper_results(paper_id: str, state: State) -> PaperResults:
             for s in metrics.students
         ],
         metrics=metrics,
-        class_report=_class_report_response(report) if report else None,
+        class_report=_class_report_response(report, lang) if report else None,
     )
 
 
 @router.post("/papers/{paper_id}/report")
-def post_class_report(paper_id: str, state: State) -> ClassReportResponse:
+def post_class_report(paper_id: str, state: State, lang: Language = Language.EN) -> ClassReportResponse:
     """The class report covering every submission, written now if needed. 409 if nobody has submitted."""
     report = _current_class_report(state, paper_id)
     if report is None:
         raise ConflictError("no submissions yet; the class report needs at least one")
-    return _class_report_response(report)
+    return _class_report_response(report, lang)
 
 
 @router.get("/diagrams/{question_id}", response_class=HttpResponse)

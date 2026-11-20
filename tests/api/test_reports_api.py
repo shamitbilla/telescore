@@ -88,3 +88,28 @@ def test_results_and_class_report(client: TestClient) -> None:
 def test_results_unknown_paper(client: TestClient) -> None:
     assert client.get("/api/papers/p-missing/results").status_code == 404
     assert client.post("/api/papers/p-missing/report").status_code == 404
+
+
+def test_marathi_report_is_instant_rule_based_with_the_same_numbers(client: TestClient, gemini: FakeGemini) -> None:
+    import re
+
+    paper_id, questions = _paper(client)
+    attempt_id = _take(client, paper_id, questions, "Rocket", 30)
+    english = _until_upgraded(client, attempt_id)
+    calls = len(gemini.calls)
+    marathi = client.get(f"/api/attempts/{attempt_id}/report?lang=mr").json()
+    assert len(gemini.calls) == calls  # no model call for Marathi
+    assert marathi["language"] == "mr" and marathi["path"] == "rules"
+    assert re.search(r"[ऀ-ॿ]", marathi["report"]["headline"])
+    assert marathi["metrics"] == english["metrics"]
+    numbers = lambda t: sorted(re.findall(r"\d+(?:\.\d+)?", t))  # noqa: E731
+    assert numbers(marathi["report"]["headline"]) == numbers(english["report"]["headline"].removeprefix("Gemini: "))
+    assert client.get(f"/api/attempts/{attempt_id}/report?lang=xx").status_code == 422
+
+
+def test_class_report_in_marathi(client: TestClient) -> None:
+    paper_id, questions = _paper(client)
+    _take(client, paper_id, questions, "Rocket", 60)
+    body = client.get(f"/api/papers/{paper_id}/results?lang=mr").json()
+    assert body["class_report"]["language"] == "mr" and body["class_report"]["path"] == "rules"
+    assert "विद्यार्थी" in body["class_report"]["report"]["headline"]
