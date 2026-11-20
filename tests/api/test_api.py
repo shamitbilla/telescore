@@ -111,7 +111,7 @@ def test_paper_never_fails_when_class_runs_out(client: TestClient) -> None:
     for _ in range(12):  # far more than the fresh questions in two units
         created = client.post("/api/papers", json={"unit_ids": ["U2", "U5"], "n": 10, "class_id": "12-C"})
         assert created.status_code == 201
-    assert any("repeats" in note for note in created.json()["paper"]["notes"])
+    assert any("earlier test" in note for note in created.json()["paper"]["notes"])
 
 
 def test_startup_fails_without_reference_data(settings: Settings) -> None:

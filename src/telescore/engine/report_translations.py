@@ -183,6 +183,10 @@ TEMPLATES: dict[str, dict[Language, str]] = {
         EN: " {reteach_chapter} needs the most work.",
         MR: " {reteach_chapter} वर सर्वात जास्त काम करायला हवे.",
     },
+    "class.headline.reteach_suffix_marks": {
+        EN: " {reteach_chapter} cost the class the most marks.",
+        MR: " {reteach_chapter} मध्ये वर्गाचे सर्वात जास्त गुण गेले.",
+    },
     "class.action.reteach": {
         EN: (
             "Re-teach {reteach_chapter} first. The class got {reteach_accuracy_percent}% right there and lost "

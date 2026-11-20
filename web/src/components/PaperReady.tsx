@@ -71,14 +71,11 @@ export function PaperReady({ paperId, questionCount, notes = [], onClose }: Pape
             </div>
           </div>
           {notes.length > 0 && (
-            <div className="rounded-xl bg-warn-soft p-4 text-warn">
-              <h3 className="font-semibold">Note</h3>
-              <ul className="mt-1 list-disc space-y-1 pl-5">
-                {notes.map((n) => (
-                  <li key={n}>{n}</li>
-                ))}
-              </ul>
-            </div>
+            <ul className="space-y-1 text-sm text-muted">
+              {notes.map((n) => (
+                <li key={n}>{n}</li>
+              ))}
+            </ul>
           )}
         </div>
       </div>

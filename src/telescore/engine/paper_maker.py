@@ -255,8 +255,7 @@ def make_paper(
     reused = sum(1 for q in picked if q.id in last_seen)
     if reused:
         notes.append(
-            f"This class has already seen most questions in the ticked units, so {reused} question(s) "
-            "are repeats, chosen from the ones it saw longest ago."
+            f"{reused} {'question was' if reused == 1 else 'questions were'} used in an earlier test for this class."
         )
 
     mcq = [q for q in picked if q.type is QuestionType.MCQ]

@@ -181,7 +181,7 @@ def test_reuses_oldest_seen_when_class_runs_out(blueprint: Blueprint) -> None:
     paper = make_paper(bp, bank, ["U1"], n=4, seed=0, last_seen=last_seen)
     # A5 is fresh; then the oldest seen: A0, A1 (300 min), A4 (100 min). Never A2/A3 (10 min).
     assert set(paper.question_ids) == {"A5", "A0", "A1", "A4"}
-    assert any("3 question(s) are repeats" in note for note in paper.notes)
+    assert any("3 questions were used in an earlier test for this class" in note for note in paper.notes)
 
 
 def test_reuse_never_repeats_a_pattern(blueprint: Blueprint) -> None:

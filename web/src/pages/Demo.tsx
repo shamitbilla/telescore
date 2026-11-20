@@ -2,7 +2,7 @@
  * "/demo": the split screen for the jury and the demo video.
  *
  * Left: live teacher results for one paper. Right: the student's test, in a phone frame, for the
- * same paper. When the student submits, the left side picks it up on its next poll (2 s).
+ * same paper. When the student submits, the left side picks it up on its next poll (5 s).
  *
  * The paper id lives in the URL (?paper=...), so a refresh keeps the demo. "Start new demo" makes a
  * fresh 5-question paper from every chapter in a brand-new class, so earlier demos never change
@@ -11,7 +11,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
-import { api } from "../lib/api";
+import { api, ApiError } from "../lib/api";
 import { clearTestState } from "../lib/testState";
 import { EmbeddedPhone } from "../components/PhoneFrame";
 import { ResultsPanel } from "../components/ResultsPanel";
@@ -19,7 +19,7 @@ import { Button, ErrorBox, TopBar } from "../components/ui";
 import { StudentTestScreen } from "./StudentTest";
 
 const DEMO_QUESTIONS = 5;
-const DEMO_POLL_MS = 2000;
+const DEMO_POLL_MS = 5000;
 
 /** A new class id for every demo, so each demo starts with no questions "seen" by its class. */
 function newDemoClass(): string {
@@ -59,6 +59,18 @@ export function Demo() {
       started.current = true; // StrictMode runs effects twice; make one paper
       void startNew();
     }
+  }, [paperId, startNew]);
+
+  // After a data reset the paper in the URL is gone: quietly make a fresh one instead of showing an error.
+  useEffect(() => {
+    if (!paperId) return;
+    let cancelled = false;
+    api.paper(paperId).catch((e: unknown) => {
+      if (!cancelled && e instanceof ApiError && e.status === 404) void startNew();
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [paperId, startNew]);
 
   function anotherStudent() {

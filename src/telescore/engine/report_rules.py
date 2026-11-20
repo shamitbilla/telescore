@@ -111,7 +111,9 @@ def class_draft(m: ClassMetrics, facts: Facts, lang: Language = Language.EN) -> 
     else:
         headline = template("class.headline.normal", lang)
     if "reteach_chapter" in facts:
-        headline += template("class.headline.reteach_suffix", lang)
+        # "Needs the most work" is only true when the chapter also has the lowest % right.
+        lowest = m.reteach is not None and m.reteach.lowest_accuracy
+        headline += template("class.headline.reteach_suffix" if lowest else "class.headline.reteach_suffix_marks", lang)
 
     marks: dict[str, Callable[[], int]] = {
         "reteach": lambda: m.reteach.marks_lost_total if m.reteach else 0,

@@ -87,6 +87,34 @@ def problems(content: ReportContent, facts: Facts) -> list[str]:
     return found
 
 
+def chapters_in(text: str, facts: Facts) -> list[str]:
+    """Names of the chapter facts the text mentions, in order, as placeholders or as written chapter names."""
+    hits: list[tuple[int, str]] = []
+    lowered = text.lower()
+    for name, fact in facts.items():
+        if fact.kind != FactKind.CHAPTER:
+            continue
+        for m in re.finditer(r"\{" + re.escape(name) + r"\}", text):
+            hits.append((m.start(), fact.value if isinstance(fact.value, str) else name))
+        if isinstance(fact.value, str) and fact.value:
+            start = lowered.find(fact.value.lower())
+            if start >= 0:
+                hits.append((start, fact.value))
+    return [value for _, value in sorted(hits)]
+
+
+def order_problems(draft: ReportContent, rules: ReportContent, facts: Facts) -> list[str]:
+    """Gemini must keep the rule draft's order: the headline and each action name the same chapters, in the same place."""
+    found: list[str] = []
+    pairs = [("headline", draft.headline, rules.headline)] + [
+        (f"action {i}", a, r) for i, (a, r) in enumerate(zip(draft.actions, rules.actions), 1)
+    ]
+    for label, mine, theirs in pairs:
+        if chapters_in(mine, facts) != chapters_in(theirs, facts):
+            found.append(f"{label} names different chapters than the draft's {label}; keep the draft's order")
+    return found
+
+
 def word_count(text: str) -> int:
     """Words in a draft text; a {placeholder} counts as one word."""
     return len(text.split())

@@ -247,21 +247,21 @@ def test_marathi_doc_is_up_to_date() -> None:
 
 
 def _rewrite(headline: str, actions: list[str] | None = None) -> ReportContent:
-    return ReportContent(headline=headline, actions=actions or ["Revisit {top_chapter}."] * 3)
+    return ReportContent(headline=headline, actions=actions or [a for a in rule_based_student_report(metrics_for(Situation.MIXED)).draft.actions])
 
 
 def test_gemini_rewrite_is_checked_and_filled() -> None:
     rules = rule_based_student_report(metrics_for(Situation.MIXED))
-    gemini = FakeGemini(_rewrite("Nice work: {score} of {max_score}."))
+    gemini = FakeGemini(_rewrite("Nice work: {score} of {max_score}. Start with {top_chapter}."))
     written = gemini_rewrite(gemini, rules, "a student", "t")
     assert written is not None and written.path is ReportPath.GEMINI
-    assert written.content.headline == "Nice work: 10 of 20."
+    assert written.content.headline.startswith("Nice work: 10 of 20.")
     assert "{score}" in written.draft.headline  # the stored draft keeps the placeholders
 
 
 def test_gemini_rewrite_with_digits_is_regenerated_then_kept() -> None:
     rules = rule_based_student_report(metrics_for(Situation.MIXED))
-    gemini = FakeGemini(_rewrite("You scored 10 of 20."), _rewrite("You scored {score} of {max_score}."))
+    gemini = FakeGemini(_rewrite("You scored 10 of 20. Start with {top_chapter}."), _rewrite("You scored {score} of {max_score}. Start with {top_chapter}."))
     written = gemini_rewrite(gemini, rules, "a student", "t")
     assert written is not None and written.path is ReportPath.GEMINI_RETRY
     assert "writes a number itself" in gemini.calls[1][0]  # the reasons go back to Gemini
@@ -311,7 +311,7 @@ def test_word_repeated_after_filling_is_rejected_and_regenerated() -> None:
     """The live bug: Gemini wrote "{submissions_label} students" -> "3 students students"."""
     m = class_for([[("c", 60)] * 5, [("c", 60)] + [("w", 2)] * 4, [("c", 90)] * 3 + [("w", 10)] * 2])
     rules = rule_based_class_report(m)
-    bad = rules.draft.model_copy(update={"headline": "{submissions_label} students submitted."})
+    bad = rules.draft.model_copy(update={"headline": "{submissions_label} students submitted." + (" {reteach_chapter} needs work." if "reteach_chapter" in rules.facts else "")})
     gemini = FakeGemini(bad, rules.draft)
     written = gemini_rewrite(gemini, rules, "a teacher", "t")
     assert written is not None and written.path is ReportPath.GEMINI_RETRY
@@ -408,3 +408,28 @@ def test_exactly_at_the_limit_passes() -> None:
     ok = ReportContent(headline=" ".join(["w"] * 30), actions=[" ".join(["w"] * 35)] * 3)
     assert length_problems(ok) == []
     assert len(length_problems(ok.model_copy(update={"headline": " ".join(["w"] * 31)}))) == 1
+
+
+def test_gemini_reordering_actions_is_rejected_and_rules_kept() -> None:
+    """If Gemini swaps the actions so the chapters change places, the rule-based version stays."""
+    from telescore.engine.report_text import chapters_in, order_problems
+
+    rules = rule_based_student_report(metrics_for(Situation.MIXED))
+    d = rules.draft
+    reordered = ReportContent(headline=d.headline, actions=list(reversed(d.actions)))
+    assert [chapters_in(a, rules.facts) for a in reordered.actions] != [chapters_in(a, rules.facts) for a in d.actions]
+    assert order_problems(reordered, d, rules.facts)
+    assert order_problems(d, d, rules.facts) == []
+    gemini = FakeGemini(reordered)
+    assert gemini_rewrite(gemini, rules, "a student", "t") is None
+    assert "keep the draft's order" in gemini.calls[1][0]
+
+
+def test_class_headline_says_cost_marks_when_chapter_is_not_the_lowest_percent_right() -> None:
+    m = class_for([[("c", 60)] * 5, [("c", 60)] + [("w", 2)] * 4, [("c", 90)] * 3 + [("w", 10)] * 2])
+    assert m.reteach is not None
+    for lowest, words in [(True, "needs the most work"), (False, "cost the class the most marks")]:
+        changed = m.model_copy(update={"reteach": m.reteach.model_copy(update={"lowest_accuracy": lowest})})
+        report = rule_based_class_report(changed)
+        assert words in report.content.headline
+        assert ("needs the most work" in report.content.headline) is lowest

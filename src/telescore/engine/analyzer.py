@@ -406,6 +406,7 @@ class Reteach(BaseModel):
     chapter: str
     marks_lost_total: int
     class_accuracy_percent: int
+    lowest_accuracy: bool = Field(default=True, description="True if no other chapter has a lower class % right")
     share_of_next_paper_percent: float
 
 
@@ -1003,8 +1004,11 @@ def question_stats(metrics: Sequence[StudentMetrics]) -> list[QuestionStat]:
     return stats
 
 
-def score_distribution(scores: Sequence[int]) -> list[ScoreBin]:
-    """Students per score band. Bands are equal width (a multiple of 4 marks), at most 6 of them."""
+def score_distribution(scores: Sequence[int], max_score: int | None = None) -> list[ScoreBin]:
+    """Students per score band. Bands are equal width (a multiple of 4 marks), at most 6 of them.
+
+    With `max_score`, the last band ends there, because no one can score more ("20 to 20", not "20 to 23").
+    """
     if not scores:
         return []
     low, high = min(scores), max(scores)
@@ -1012,7 +1016,7 @@ def score_distribution(scores: Sequence[int]) -> list[ScoreBin]:
     start = (low // width) * width
     bins = []
     for b in range(start, high + 1, width):
-        bins.append(ScoreBin(low=b, high=b + width - 1, students=sum(b <= x < b + width for x in scores)))
+        bins.append(ScoreBin(low=b, high=min(b + width - 1, max_score) if max_score is not None else b + width - 1, students=sum(b <= x < b + width for x in scores)))
     return bins
 
 
@@ -1092,6 +1096,7 @@ def analyze_class(
             chapter=top.chapter,
             marks_lost_total=top.marks_lost_total,
             class_accuracy_percent=top.class_accuracy_percent,
+            lowest_accuracy=top.class_accuracy_percent <= min(c.class_accuracy_percent for c in chapters),
             share_of_next_paper_percent=top.share_of_next_paper_percent,
         )
         if top
@@ -1100,11 +1105,12 @@ def analyze_class(
     total_correct = sum(m.correct for m in metrics)
     total_asked = sum(m.questions for m in metrics)
     scores = [m.score for m in metrics]
+    max_score = sum(marks_for(blueprint, bank[q].type).correct for q in paper.question_ids)
     return ClassMetrics(
         paper_id=paper.paper_id,
         submissions=len(metrics),
         questions=len(paper.question_ids),
-        max_score=sum(marks_for(blueprint, bank[q].type).correct for q in paper.question_ids),
+        max_score=max_score,
         mean_score=round(sum(scores) / len(scores), 1) if scores else 0.0,
         highest_score=max(scores, default=0),
         lowest_score=min(scores, default=0),
@@ -1120,7 +1126,7 @@ def analyze_class(
         rushers=[s.label for s in students if s.rushing_flagged],
         style_losses=_class_style_losses(metrics),
         question_stats=question_stats(metrics),
-        score_distribution=score_distribution(scores),
+        score_distribution=score_distribution(scores, max_score),
     )
 
 

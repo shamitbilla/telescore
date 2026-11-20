@@ -537,7 +537,7 @@ function ConfirmSubmit({
           Submit your test?
         </h2>
         <p className="mt-2 text-base">
-          You answered <strong>{answered}</strong> of {total}.
+          {`You answered ${answered} of ${total}.`}
           {unanswered > 0 && ` ${unanswered} ${unanswered === 1 ? "question is" : "questions are"} not answered.`} You
           can't change answers after submitting.
         </p>

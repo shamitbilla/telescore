@@ -26,4 +26,4 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
-filterwarnings = ["ignore::FutureWarning:google.*"]
+filterwarnings = ["ignore::FutureWarning:google.*", "ignore::DeprecationWarning:starlette.*"]

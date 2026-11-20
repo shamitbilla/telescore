@@ -29,7 +29,7 @@ from telescore.core.models import Language, ReportContent, ReportPath
 from telescore.engine.analyzer import ClassMetrics, StudentMetrics
 from telescore.engine.report_facts import Facts, FactKind, class_facts, student_facts
 from telescore.engine.report_rules import class_draft, student_draft
-from telescore.engine.report_text import fill, filled_problems, problems, word_count
+from telescore.engine.report_text import fill, filled_problems, order_problems, problems, word_count
 
 logger = logging.getLogger(__name__)
 
@@ -142,7 +142,8 @@ RULES (a program checks every one and rejects the report otherwise)
    so never write "{{submissions_label}} students".
 5. No generic advice ("practice more", "study harder", "keep improving", "stay focused").
 6. Every action names a chapter, a topic, a question or a behaviour from the facts, and says what to do.
-7. Keep the draft's priority order. Write exactly 3 actions, in the draft's order, each about the same
+7. Every action starts with a plain verb such as "Revise", "Practise", "Start on", "Redo" or "Talk to". Never start with "Open".
+   Keep the draft's priority order, and keep each chapter in the same action and the headline as in the draft. Write exactly 3 actions, in the draft's order, each about the same
    thing as the draft action in the same place.
 8. Length: the headline is at most {headline_words} words and each action at most {action_words} words.
    A placeholder counts as one word.
@@ -218,7 +219,7 @@ def gemini_rewrite(
             logger.warning("%s report: rewrite %d unusable (%s)", label, attempt, exc)
             rejected = ["the reply was not valid JSON with a headline and exactly 3 actions"]
             continue
-        rejected = problems(draft, rules.facts) + length_problems(draft)
+        rejected = problems(draft, rules.facts) + length_problems(draft) + order_problems(draft, rules.draft, rules.facts)
         content = fill(draft, rules.facts) if not rejected else None
         if content is not None:
             rejected = filled_problems(content)

@@ -1,5 +1,5 @@
 /**
- * Live results for one paper, for the teacher. Polls GET /api/papers/{id}/results every 3 s.
+ * Live results for one paper, for the teacher. Polls GET /api/papers/{id}/results every 5 s (paused while the tab is hidden, stopped after 30 minutes).
  *
  * Top to bottom: a summary strip (submissions, class average, highest, lowest), a students x
  * chapters heatmap coloured by accuracy (every cell also prints "right/asked", so colour is
@@ -15,11 +15,13 @@ import { api, type ClassInsights, type ClassMetrics, type ClassReport, type Clas
 import { MathText } from "../lib/MathText";
 import { ErrorBox, Skeleton } from "./ui";
 
-const POLL_MS = 3000;
+const POLL_MS = 5000;
+/** Live polling stops after this long; a quiet button starts it again. */
+const POLL_LIMIT_MS = 30 * 60 * 1000;
 
 interface ResultsPanelProps {
   paperId: string;
-  /** Poll interval in ms (default 3 s). */
+  /** Poll interval in ms (default 5 s). */
   pollMs?: number;
   /** Narrow column (the /demo split screen): the three side cards stack. */
   compact?: boolean;
@@ -52,11 +54,16 @@ export function ResultsPanel({ paperId, pollMs = POLL_MS, compact = false }: Res
   const [results, setResults] = useState<PaperResults | null>(null);
   const [paper, setPaper] = useState<StudentPaper | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [stopped, setStopped] = useState(false); // polling ended after POLL_LIMIT_MS
+  const [restart, setRestart] = useState(0); // bump to poll again
 
   useEffect(() => {
     let cancelled = false;
     let timer: number | undefined;
+    const startedAt = Date.now();
     const poll = async () => {
+      window.clearTimeout(timer);
+      if (cancelled || document.hidden) return; // resumes on visibilitychange
       try {
         const r = await api.results(paperId);
         if (cancelled) return;
@@ -65,21 +72,37 @@ export function ResultsPanel({ paperId, pollMs = POLL_MS, compact = false }: Res
       } catch (e) {
         if (!cancelled) setError(e instanceof Error ? e.message : String(e));
       }
-      if (!cancelled) timer = window.setTimeout(poll, pollMs);
+      if (cancelled) return;
+      if (Date.now() - startedAt >= POLL_LIMIT_MS) setStopped(true);
+      else timer = window.setTimeout(poll, pollMs);
     };
+    const onVisibility = () => {
+      if (!document.hidden && !cancelled) void poll(); // catch up at once when the tab comes back
+    };
+    setStopped(false);
+    document.addEventListener("visibilitychange", onVisibility);
     void poll();
     api.paper(paperId).then((p) => !cancelled && setPaper(p), () => undefined); // only for the hardest question's text
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [paperId, pollMs]);
+  }, [paperId, pollMs, restart]);
 
   return (
     <section aria-labelledby="results-title" className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-200 sm:p-7">
       <h2 id="results-title" className="text-2xl font-bold">
         Live results
       </h2>
+      {stopped && (
+        <p className="mt-3 text-sm text-muted">
+          Live updates paused.{" "}
+          <button type="button" onClick={() => setRestart((n) => n + 1)} className="min-h-11 rounded-lg px-3 font-semibold text-brand hover:bg-brand-soft">
+            Refresh results
+          </button>
+        </p>
+      )}
       {error && (
         <div className="mt-3">
           <ErrorBox>Could not load results: {error}. Trying again every few seconds.</ErrorBox>
@@ -273,6 +296,11 @@ function TalkTo({ metrics }: { metrics: ClassMetrics }) {
   );
 }
 
+/** "12 to 15", or just "20" when the band is a single mark. */
+function bandLabel(b: { low: number; high: number }): string {
+  return b.low === b.high ? String(b.low) : `${b.low} to ${b.high}`;
+}
+
 /** Students per score band: a small bar chart with the count printed on each bar. */
 function ScoreSpread({ insights }: { insights: ClassInsights }) {
   const bins = insights.score_distribution;
@@ -289,7 +317,7 @@ function ScoreSpread({ insights }: { insights: ClassInsights }) {
           <li
             key={b.low}
             className="flex h-full max-w-20 flex-1 flex-col items-center justify-end"
-            aria-label={`${b.low} to ${b.high} marks: ${b.students} ${b.students === 1 ? "student" : "students"}`}
+            aria-label={`${bandLabel(b)} marks: ${b.students} ${b.students === 1 ? "student" : "students"}`}
           >
             <span className="text-xs font-semibold tabular-nums" aria-hidden="true">
               {b.students || ""}
@@ -301,7 +329,7 @@ function ScoreSpread({ insights }: { insights: ClassInsights }) {
       <ol className="mt-1 flex gap-1 text-[0.65rem] tabular-nums text-muted sm:text-xs" aria-hidden="true">
         {bins.map((b) => (
           <li key={b.low} className="max-w-20 flex-1 text-center leading-tight">
-            {b.low} to {b.high}
+            {bandLabel(b)}
           </li>
         ))}
       </ol>

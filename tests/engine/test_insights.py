@@ -158,3 +158,9 @@ def test_student_insight_sentences_in_both_languages(blueprint: Blueprint) -> No
     assert mr is not None and re.search(r"[ऀ-ॿ]", mr.rank_text)
     nums = lambda t: sorted(re.findall(r"\d+(?:\.\d+)?", t))  # noqa: E731
     assert nums(mr.rank_text) == nums(en.rank_text) and nums(mr.average_text) == nums(en.average_text)
+
+
+def test_score_distribution_last_band_ends_at_max_score() -> None:
+    bins = score_distribution([0, 20, 20], max_score=20)
+    assert bins[-1].high == 20 and bins[-1].students == 2
+    assert score_distribution([20, 20], max_score=20)[-1].low <= 20
