@@ -141,3 +141,26 @@ def test_report_get_never_waits_for_gemini(settings, store) -> None:  # type: ig
         assert body["path"] == "rules" and body["upgrade"] == "pending"
         gate.set()
         assert _until_upgraded(client, attempt_id)["path"] == "gemini"
+
+
+def test_insights_in_report_and_results(client: TestClient) -> None:
+    paper_id, questions = _paper(client)
+    first = _take(client, paper_id, questions, "Rocket", 60)
+    assert client.get(f"/api/attempts/{first}/report").json()["insights"] is None  # nobody to compare with yet
+    second = _take(client, paper_id, questions, "Comet", 60)
+    _take(client, paper_id, questions, "Late", 60, submit=False)
+
+    body = client.get(f"/api/attempts/{second}/report").json()
+    insights = body["insights"]
+    assert insights["class_size"] == 2 and insights["rank"] == 1  # same answers: tied, both first
+    assert insights["rank_text"] == "You ranked 1st of 2 in this test."
+    assert len(insights["questions"]) == len(questions) and len(insights["chapters"]) >= 1
+    mr = client.get(f"/api/attempts/{second}/report?lang=mr").json()["insights"]
+    assert mr["rank"] == 1 and mr["rank_text"] != insights["rank_text"]
+
+    results = client.get(f"/api/papers/{paper_id}/results").json()
+    assert results["insights"]["not_submitted"] == 1 == results["in_progress"]
+    assert sum(b["students"] for b in results["insights"]["score_distribution"]) == 2
+    assert len(results["insights"]["questions"]) == len(questions)
+    empty = client.get(f"/api/papers/{_paper(client)[0]}/results").json()["insights"]
+    assert empty["questions"] == [] and empty["score_distribution"] == []

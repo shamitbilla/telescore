@@ -11,7 +11,7 @@
  * ever reaches the model); this screen adds the nickname next to each label.
  */
 import { useEffect, useState, type ReactNode } from "react";
-import { api, type ClassMetrics, type ClassReport, type ClassStudent, type PaperResults, type StudentPaper } from "../lib/api";
+import { api, type ClassInsights, type ClassMetrics, type ClassReport, type ClassStudent, type PaperResults, type StudentPaper } from "../lib/api";
 import { MathText } from "../lib/MathText";
 import { ErrorBox } from "./ui";
 
@@ -79,6 +79,7 @@ export function ResultsPanel({ paperId }: { paperId: string }) {
       )}
       {!results && !error && <p className="mt-3 text-muted">Loading results…</p>}
       {results && <Summary results={results} />}
+      {results && results.submissions > 0 && <ScoreSpread insights={results.insights} />}
       {results && results.submissions === 0 && (
         <p className="mt-4 text-muted">No submissions yet. Results appear here as soon as a student submits.</p>
       )}
@@ -88,9 +89,10 @@ export function ResultsPanel({ paperId }: { paperId: string }) {
           <div className="grid gap-6 lg:grid-cols-3">
             <Reteach metrics={results.metrics} />
             <TalkTo metrics={results.metrics} />
-            <Hardest metrics={results.metrics} paper={paper} />
+            <Hardest metrics={results.metrics} paper={paper} insights={results.insights} />
           </div>
-          {results.class_report && <ClassReportView report={results.class_report} />}
+          {results.class_report && <ClassReportView report={results.class_report} styleText={results.insights.style_text} />}
+          <QuestionTable metrics={results.metrics} insights={results.insights} />
         </div>
       )}
     </section>
@@ -106,7 +108,7 @@ function Summary({ results }: { results: PaperResults }) {
     {
       label: "Submitted",
       value: String(results.submissions),
-      note: results.in_progress > 0 ? `${results.in_progress} still taking the test` : undefined,
+      note: results.in_progress > 0 ? `${results.in_progress} started, not submitted` : undefined,
     },
     { label: "Class average", value: none ? "–" : String(m.mean_score), note: none ? undefined : `out of ${m.max_score}` },
     { label: "Highest", value: none ? "–" : String(m.highest_score), note: none ? undefined : `out of ${m.max_score}` },
@@ -263,8 +265,80 @@ function TalkTo({ metrics }: { metrics: ClassMetrics }) {
   );
 }
 
-function Hardest({ metrics, paper }: { metrics: ClassMetrics; paper: StudentPaper | null }) {
+/** Students per score band: a small bar chart with the count printed on each bar. */
+function ScoreSpread({ insights }: { insights: ClassInsights }) {
+  const bins = insights.score_distribution;
+  const peak = Math.max(1, ...bins.map((b) => b.students));
+  const PLOT_PX = 64;
+  return (
+    <figure className="mt-5" aria-label="Score distribution">
+      <figcaption className="text-sm text-muted">
+        Scores
+        {insights.not_submitted > 0 && <> · {insights.not_submitted} started, not submitted</>}
+      </figcaption>
+      <ol className="mt-2 flex items-end gap-1 border-b border-viz-axis" style={{ height: PLOT_PX + 20 }}>
+        {bins.map((b) => (
+          <li
+            key={b.low}
+            className="flex h-full max-w-16 flex-1 flex-col items-center justify-end"
+            aria-label={`${b.low} to ${b.high} marks: ${b.students} ${b.students === 1 ? "student" : "students"}`}
+          >
+            <span className="text-xs font-semibold tabular-nums" aria-hidden="true">
+              {b.students || ""}
+            </span>
+            <span className="w-full rounded-t bg-viz-range" style={{ height: b.students ? Math.max(4, (PLOT_PX * b.students) / peak) : 0 }} aria-hidden="true" />
+          </li>
+        ))}
+      </ol>
+      <ol className="mt-1 flex gap-1 text-xs tabular-nums text-muted" aria-hidden="true">
+        {bins.map((b) => (
+          <li key={b.low} className="max-w-16 flex-1 text-center">
+            {b.low}
+          </li>
+        ))}
+      </ol>
+    </figure>
+  );
+}
+
+/** Question by question: percent right and the most chosen wrong answer. Collapsed by default. */
+function QuestionTable({ metrics, insights }: { metrics: ClassMetrics; insights: ClassInsights }) {
+  return (
+    <details className="border-t border-line pt-4">
+      <summary className="min-h-11 cursor-pointer py-2 text-lg font-bold">Show question by question</summary>
+      <div className="relative max-w-full overflow-x-auto">
+        <table className="w-full min-w-max text-sm">
+          <caption className="sr-only">Class result for each question</caption>
+          <thead>
+            <tr className="text-left text-muted">
+              <th scope="col" className="py-1 pr-4 font-semibold">Question</th>
+              <th scope="col" className="py-1 pr-4 font-semibold">Chapter</th>
+              <th scope="col" className="py-1 pr-4 text-right font-semibold">Right</th>
+              <th scope="col" className="py-1 font-semibold">Most chosen wrong answer</th>
+            </tr>
+          </thead>
+          <tbody>
+            {insights.questions.map((q) => {
+              const stat = metrics.question_stats.find((s) => s.position === q.position);
+              return (
+                <tr key={q.position} className="border-t border-line/60">
+                  <th scope="row" className="py-1.5 pr-4 text-left font-medium">{q.position}</th>
+                  <td className="py-1.5 pr-4">{stat?.chapter}</td>
+                  <td className="py-1.5 pr-4 text-right font-semibold tabular-nums">{q.right_percent}%</td>
+                  <td className="py-1.5">{q.common_wrong ? `${q.common_wrong}${q.shared_mistake ? " (shared)" : ""}` : "–"}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </details>
+  );
+}
+
+function Hardest({ metrics, paper, insights }: { metrics: ClassMetrics; paper: StudentPaper | null; insights: ClassInsights }) {
   const h = metrics.hardest_question;
+  const shared = h && insights.questions.find((q) => q.position === h.position)?.text;
   const question = h && paper?.questions.find((q) => q.question_id === h.question_id);
   return (
     <Card id="hardest" title="Hardest question">
@@ -273,6 +347,7 @@ function Hardest({ metrics, paper }: { metrics: ClassMetrics; paper: StudentPape
           <p>
             <strong>Question {h.position}</strong>: {h.wrong} of {metrics.submissions} got it wrong
             {h.skipped > 0 ? ` and ${h.skipped} skipped it` : ""}. It tests {h.topic} in {h.chapter}.
+            {shared ? ` ${shared}` : ""}
           </p>
           {question && (
             <div className="mt-2 max-h-40 overflow-y-auto rounded-lg bg-paper p-3 text-sm leading-relaxed">
@@ -289,7 +364,7 @@ function Hardest({ metrics, paper }: { metrics: ClassMetrics; paper: StudentPape
 
 // --------------------------------------------------------------------------- class report
 
-function ClassReportView({ report }: { report: ClassReport }) {
+function ClassReportView({ report, styleText }: { report: ClassReport; styleText: string | null }) {
   const m = report.metrics;
   const by = report.path === "rules" ? "Written by Telescore from the results above" : "Worded by Gemini; every number was filled in by code from the results above";
   return (
@@ -308,6 +383,7 @@ function ClassReportView({ report }: { report: ClassReport }) {
           </li>
         ))}
       </ol>
+      {styleText && <p className="mt-3 text-muted">{styleText}</p>}
       <p className="mt-3 text-xs text-muted">
         {by}, based on {report.submissions} {report.submissions === 1 ? "submission" : "submissions"}.
         {report.upgrade === "pending" ? " Rewording in progress; the numbers will not change." : ""}

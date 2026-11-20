@@ -40,6 +40,16 @@ Keep every `{placeholder}` exactly as it is. Numbers stay as 0-9; chapter and to
 | `class.next.1` | Plan {next_1_chapter} next: about {next_1_share_percent}% of the real paper and not tested yet. | पुढे {next_1_chapter} चे नियोजन करा: खऱ्या पेपरचा सुमारे {next_1_share_percent}%, आणि अजून त्याची टेस्ट झालेली नाही. |
 | `class.next.2` | Then {next_2_chapter}, about {next_2_share_percent}% of the real paper. | मग {next_2_chapter}, खऱ्या पेपरचा सुमारे {next_2_share_percent}%. |
 | `class.next.3` | Then {next_3_chapter}, about {next_3_share_percent}% of the real paper. | मग {next_3_chapter}, खऱ्या पेपरचा सुमारे {next_3_share_percent}%. |
+| `insight.rank` | You ranked {rank_label} of {class_size} in this test. | या टेस्टमध्ये {class_size} पैकी तुमचा क्रमांक {rank_label} आहे. |
+| `insight.average` | Class average: {class_mean_score} out of {max_score}. You scored {score}. | वर्गाची सरासरी: {max_score} पैकी {class_mean_score}. तुम्हाला {score} गुण मिळाले. |
+| `insight.style.student` | Your {style_label} questions lost the most marks: {style_marks_lost} of the {marks_lost} you lost. | तुमचे सर्वाधिक गुण {style_label} प्रश्नांत गेले: गमावलेल्या {marks_lost} पैकी {style_marks_lost}. |
+| `insight.style.class` | The class lost the most marks on {style_label} questions: {style_marks_lost} of {marks_lost}. | वर्गाचे सर्वाधिक गुण {style_label} प्रश्नांत गेले: एकूण {marks_lost} पैकी {style_marks_lost}. |
+| `insight.question.right` | {right_percent}% of the class got this right. | वर्गातील {right_percent}% विद्यार्थ्यांनी हे बरोबर सोडवले. |
+| `insight.question.common` | Most wrong answers were {wrong_option}. | बहुतेक चुकीची उत्तरे {wrong_option} होती. |
+| `insight.question.shared` | Most chose {wrong_option}: a shared misunderstanding. | बहुतेकांनी {wrong_option} निवडले: ही सामायिक चुकीची समज आहे. |
+| `label.style.theory` | theory | सिद्धांताचे |
+| `label.style.calculation` | calculation | आकडेमोडीचे |
+| `label.style.numerical` | numerical | संख्यात्मक उत्तराचे |
 | `label.and` | and | आणि |
 | `label.question` | Question {n} | प्रश्न {n} |
 | `label.questions` | Questions {list} | प्रश्न {list} |
@@ -88,3 +98,9 @@ Keep every `{placeholder}` exactly as it is. Numbers stay as 0-9; chapter and to
 | `correctAnswer` | Correct answer | बरोबर उत्तर |
 | `notAnswered` | Not answered | उत्तर दिले नाही |
 | `diagramAlt` | Diagram for question {n} | प्रश्न {n} ची आकृती |
+| `compareTitle` | You against the class | तुम्ही आणि वर्ग |
+| `compareNote` | Share of questions right in each chapter. | प्रत्येक चॅप्टरमध्ये बरोबर उत्तरांची टक्केवारी. |
+| `compareYou` | You | तुम्ही |
+| `compareClass` | Class | वर्ग |
+| `showDetails` | Show details | तपशील दाखवा |
+| `compareValue` | You {you}%, class {cls}% | तुम्ही {you}%, वर्ग {cls}% |

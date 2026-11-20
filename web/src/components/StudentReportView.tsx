@@ -11,7 +11,7 @@
  * Every number on screen comes from StudentMetrics; nothing is computed from text.
  */
 import { useEffect, useState, type ReactNode } from "react";
-import { api, type Lang, type Outcome, type QuestionResult, type StudentMetrics, type StudentPaper, type StudentReport } from "../lib/api";
+import { api, type Lang, type Outcome, type StudentInsights, type QuestionResult, type StudentMetrics, type StudentPaper, type StudentReport } from "../lib/api";
 import { MathText } from "../lib/MathText";
 import { fmt, LABELS, type Labels } from "../i18n";
 import { ErrorBox } from "./ui";
@@ -110,11 +110,18 @@ function ReportBody({ report, paper, t }: { report: StudentReport; paper: Studen
     <>
       <ScoreBand m={m} t={t} />
       <div className="space-y-8 px-4 pb-10 pt-5">
-        <p className="text-xl font-semibold leading-snug" aria-live="polite">
-          {report.report.headline}
-        </p>
+        <div>
+          <p className="text-xl font-semibold leading-snug" aria-live="polite">
+            {report.report.headline}
+          </p>
+          {report.insights && (
+            <p className="mt-2 text-[0.95rem] text-muted">
+              {report.insights.rank_text} {report.insights.average_text}
+            </p>
+          )}
+        </div>
         <Estimate m={m} t={t} />
-        <MarksLost m={m} t={t} />
+        <MarksLost m={m} t={t} insights={report.insights} />
         <FixFirst m={m} t={t} />
         <TimeChart m={m} t={t} />
         <Section id="actions" title={t.actionsTitle}>
@@ -130,7 +137,7 @@ function ReportBody({ report, paper, t }: { report: StudentReport; paper: Studen
           </ol>
           {polishing && <p className="mt-3 text-sm text-muted">{t.polishing}</p>}
         </Section>
-        <Review paper={paper} results={m.question_results} t={t} />
+        <Review paper={paper} results={m.question_results} insights={report.insights} t={t} />
       </div>
     </>
   );
@@ -211,7 +218,7 @@ function Estimate({ m, t }: { m: StudentMetrics; t: Labels }) {
 
 // --------------------------------------------------------------------------- marks lost
 
-function MarksLost({ m, t }: { m: StudentMetrics; t: Labels }) {
+function MarksLost({ m, t, insights }: { m: StudentMetrics; t: Labels; insights: StudentInsights | null }) {
   const lost = m.chapters.filter((c) => c.marks_lost > 0).sort((a, b) => b.marks_lost - a.marks_lost);
   const max = Math.max(1, ...lost.map((c) => c.marks_lost));
   return (
@@ -233,7 +240,40 @@ function MarksLost({ m, t }: { m: StudentMetrics; t: Labels }) {
           ))}
         </ul>
       )}
+      {insights?.style_text && <p className="mt-4 text-[0.95rem] text-muted">{insights.style_text}</p>}
+      {insights && insights.chapters.length > 0 && <CompareChapters insights={insights} t={t} />}
     </Section>
+  );
+}
+
+/** You against the class, per chapter: two thin bars with their percentages printed. Collapsed by default. */
+function CompareChapters({ insights, t }: { insights: StudentInsights; t: Labels }) {
+  return (
+    <details className="group mt-3">
+      <summary className="min-h-11 cursor-pointer py-2 text-[0.95rem] font-semibold text-brand">{t.compareTitle}</summary>
+      <p className="mb-2 text-sm text-muted">{t.compareNote}</p>
+      <ul className="space-y-3">
+        {insights.chapters.map((c) => (
+          <li key={c.unit_id} aria-label={`${c.chapter}: ${fmt(t.compareValue, { you: c.you_percent, cls: c.class_percent })}`}>
+            <p className="text-[0.95rem] leading-tight">{c.chapter}</p>
+            {(
+              [
+                { who: t.compareYou, value: c.you_percent, fill: "bg-viz-range" },
+                { who: t.compareClass, value: c.class_percent, fill: "bg-viz-skipped" },
+              ] as const
+            ).map((row) => (
+              <div key={row.who} className="mt-1 flex items-center gap-2" aria-hidden="true">
+                <span className="w-14 shrink-0 text-xs text-muted">{row.who}</span>
+                <div className="h-2.5 flex-1 rounded-r bg-viz-grid/60">
+                  <div className={`h-full rounded-r ${row.fill}`} style={{ width: `${row.value}%`, minWidth: row.value ? "4px" : 0 }} />
+                </div>
+                <span className="w-10 shrink-0 text-right text-xs font-semibold tabular-nums">{row.value}%</span>
+              </div>
+            ))}
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
 
@@ -343,8 +383,9 @@ function optionLetter(answer: string): string {
   return String.fromCharCode(64 + Number(answer));
 }
 
-function Review({ paper, results, t }: { paper: StudentPaper; results: QuestionResult[]; t: Labels }) {
+function Review({ paper, results, insights, t }: { paper: StudentPaper; results: QuestionResult[]; insights: StudentInsights | null; t: Labels }) {
   const byId = new Map(paper.questions.map((q) => [q.question_id, q]));
+  const classText = new Map((insights?.questions ?? []).map((q) => [q.position, q.text]));
   return (
     <Section id="review" title={t.reviewTitle}>
       <ol className="space-y-6">
@@ -362,6 +403,7 @@ function Review({ paper, results, t }: { paper: StudentPaper; results: QuestionR
                   {r.rapid_guess && ` · ${t.timeGuessed}`}
                 </span>
               </div>
+              {classText.get(r.position) && <p className="mt-1 text-sm text-muted">{classText.get(r.position)}</p>}
               {q && (
                 <div className="mt-2 text-[0.95rem] leading-relaxed" lang="en">
                   <MathText text={q.text} block />

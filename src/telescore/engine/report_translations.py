@@ -15,6 +15,8 @@ Keys
 - student.headline.<situation>, student.action.<cause>, student.next.<1-3>,
   student.keep_pace, student.review_wrong
 - class.headline.<case>, class.action.<kind>, class.next.<1-3>
+- insight.<name>: the single sentences next to the charts (rank, class average, marks lost by
+  question style, class result per question); see engine.insights
 - label.<name>: short words used inside facts (question labels, "and", ...)
 """
 
@@ -233,7 +235,39 @@ TEMPLATES: dict[str, dict[Language, str]] = {
         EN: "Then {next_3_chapter}, about {next_3_share_percent}% of the real paper.",
         MR: "मग {next_3_chapter}, खऱ्या पेपरचा सुमारे {next_3_share_percent}%.",
     },
+    # ----------------------------------------------------------------- insights (rank, style, per question)
+    "insight.rank": {
+        EN: "You ranked {rank_label} of {class_size} in this test.",
+        MR: "या टेस्टमध्ये {class_size} पैकी तुमचा क्रमांक {rank_label} आहे.",
+    },
+    "insight.average": {
+        EN: "Class average: {class_mean_score} out of {max_score}. You scored {score}.",
+        MR: "वर्गाची सरासरी: {max_score} पैकी {class_mean_score}. तुम्हाला {score} गुण मिळाले.",
+    },
+    "insight.style.student": {
+        EN: "Your {style_label} questions lost the most marks: {style_marks_lost} of the {marks_lost} you lost.",
+        MR: "तुमचे सर्वाधिक गुण {style_label} प्रश्नांत गेले: गमावलेल्या {marks_lost} पैकी {style_marks_lost}.",
+    },
+    "insight.style.class": {
+        EN: "The class lost the most marks on {style_label} questions: {style_marks_lost} of {marks_lost}.",
+        MR: "वर्गाचे सर्वाधिक गुण {style_label} प्रश्नांत गेले: एकूण {marks_lost} पैकी {style_marks_lost}.",
+    },
+    "insight.question.right": {
+        EN: "{right_percent}% of the class got this right.",
+        MR: "वर्गातील {right_percent}% विद्यार्थ्यांनी हे बरोबर सोडवले.",
+    },
+    "insight.question.common": {
+        EN: "Most wrong answers were {wrong_option}.",
+        MR: "बहुतेक चुकीची उत्तरे {wrong_option} होती.",
+    },
+    "insight.question.shared": {
+        EN: "Most chose {wrong_option}: a shared misunderstanding.",
+        MR: "बहुतेकांनी {wrong_option} निवडले: ही सामायिक चुकीची समज आहे.",
+    },
     # ----------------------------------------------------------------- labels inside facts
+    "label.style.theory": {EN: "theory", MR: "सिद्धांताचे"},
+    "label.style.calculation": {EN: "calculation", MR: "आकडेमोडीचे"},
+    "label.style.numerical": {EN: "numerical", MR: "संख्यात्मक उत्तराचे"},
     "label.and": {EN: "and", MR: "आणि"},
     "label.question": {EN: "Question {n}", MR: "प्रश्न {n}"},
     "label.questions": {EN: "Questions {list}", MR: "प्रश्न {list}"},

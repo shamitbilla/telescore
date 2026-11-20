@@ -19,12 +19,19 @@ Per paper (analyze_class -> ClassMetrics):
 - Chapter x student accuracy grid, class average, the chapter to re-teach (highest class marks
   lost x weight), and the students flagged for guessing or rushing.
 
+- Question style (theory / calculation / numerical) and marks lost per style.
+- Per question: share of the class that got it right, the most common wrong answer, and
+  whether it is a shared misunderstanding.
+- Score distribution, and one student's rank and chapter accuracy against the class
+  (compare_student).
+
 Every number a report shows comes from here. Gemini never computes anything.
 """
 
 import hashlib
 import math
 import random
+import re
 import statistics
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -61,6 +68,18 @@ SIM_PAPERS = 2000
 PRIOR_STRENGTH = 4.0  # how many pseudo-questions at the class mean each chapter estimate starts with
 RANGE_LOW_PERCENTILE = 10
 RANGE_HIGH_PERCENTILE = 90
+
+# Question style. The bank has no per-question style tag, so it is derived: a numerical-answer
+# question is "numerical"; an MCQ that asks about statements, assertions or what is true or
+# false is "theory"; every other MCQ is "calculation".
+THEORY_WORDS = re.compile(r"\b(statements?|assertion|true|false|incorrect|not correct|correct statements?)\b", re.IGNORECASE)
+
+# A wrong answer chosen by at least this many students, and by more than half of the wrong
+# answers, is a shared misunderstanding.
+SHARED_MISTAKE_MIN_STUDENTS = 2
+
+SCORE_BINS_MAX = 6  # at most this many bars in the score distribution
+SCORE_BIN_MIN_WIDTH = 4  # one right answer is worth 4 marks
 
 NUM_ABS_TOLERANCE = 1e-6  # "2" and "2.0" are the same numerical answer
 
@@ -102,6 +121,32 @@ def is_correct(question: Question, answer: str | None) -> bool:
         return math.isclose(float(answer), float(question.answer), abs_tol=NUM_ABS_TOLERANCE)
     except ValueError:
         return False
+
+
+class QuestionStyle(str, Enum):
+    """How a question is asked. Order is the order shown to users."""
+
+    THEORY = "theory"
+    CALCULATION = "calculation"
+    NUMERICAL = "numerical"
+
+
+def question_style(question: Question) -> QuestionStyle:
+    """The style of a question (see THEORY_WORDS for the rule)."""
+    if question.type is QuestionType.NUM:
+        return QuestionStyle.NUMERICAL
+    return QuestionStyle.THEORY if THEORY_WORDS.search(question.text) else QuestionStyle.CALCULATION
+
+
+def wrong_answer_key(question_type: QuestionType, answer: str) -> str:
+    """Answers that mean the same thing share a key: "2" and "2.0" for a numerical question."""
+    answer = answer.strip()
+    if question_type is QuestionType.NUM:
+        try:
+            return f"{float(answer):g}"
+        except ValueError:
+            return answer.lower()
+    return answer
 
 
 def _seed_for(text: str) -> int:
@@ -155,6 +200,7 @@ class QuestionResult(BaseModel):
     chapter: str
     topic: str
     type: QuestionType
+    style: QuestionStyle = QuestionStyle.CALCULATION
     answer: str | None
     correct_answer: str
     outcome: Outcome
@@ -269,6 +315,14 @@ class NextChapter(BaseModel):
     share_of_next_paper_percent: float
 
 
+class StyleLoss(BaseModel):
+    """Marks lost on one question style. For a class, marks_lost sums every student; questions counts the paper."""
+
+    style: QuestionStyle
+    questions: int
+    marks_lost: int
+
+
 class StudentMetrics(BaseModel):
     """Everything the Analyzer knows about one attempt."""
 
@@ -300,6 +354,7 @@ class StudentMetrics(BaseModel):
     rushing: Rushing
     predicted: PredictedRange | None
     question_results: list[QuestionResult]
+    style_losses: list[StyleLoss] = Field(default_factory=list, description="Styles present in the paper, in fixed order")
 
 
 
@@ -367,6 +422,31 @@ class HardestQuestion(BaseModel):
     marks_lost_total: int
 
 
+class QuestionStat(BaseModel):
+    """How the class did on one question."""
+
+    position: int
+    question_id: str
+    chapter: str = ""
+    topic: str = ""
+    type: QuestionType
+    right: int
+    wrong: int
+    skipped: int
+    right_percent: int
+    common_wrong: str | None = Field(description='Most chosen wrong answer: an option number "1"-"4" or a value; None if nobody was wrong')
+    common_wrong_count: int
+    shared_mistake: bool = Field(description="Several students made the same mistake: a shared misunderstanding")
+
+
+class ScoreBin(BaseModel):
+    """Students whose score is from `low` to `high` marks, both included."""
+
+    low: int
+    high: int
+    students: int
+
+
 class ClassMetrics(BaseModel):
     """Everything the Analyzer knows about one paper's submissions."""
 
@@ -387,6 +467,9 @@ class ClassMetrics(BaseModel):
     reteach: Reteach | None
     guessers: list[str] = Field(description="Labels of students flagged for rapid guessing")
     rushers: list[str] = Field(description="Labels of students flagged for rushing")
+    style_losses: list[StyleLoss] = Field(default_factory=list)
+    question_stats: list[QuestionStat] = Field(default_factory=list, description="One per question, in paper order")
+    score_distribution: list[ScoreBin] = Field(default_factory=list)
 
 
 
@@ -474,6 +557,7 @@ def score_questions(
                 chapter=chapter_name(blueprint, question.unit_id),
                 topic=question.subtopic,
                 type=question.type,
+                style=question_style(question),
                 answer=answer,
                 correct_answer=question.answer,
                 outcome=outcome,
@@ -486,6 +570,19 @@ def score_questions(
             )
         )
     return results
+
+
+def style_losses(results: Sequence[QuestionResult]) -> list[StyleLoss]:
+    """Marks lost per question style, for the styles that appear, in the fixed style order."""
+    return [
+        StyleLoss(
+            style=style,
+            questions=sum(r.style is style for r in results),
+            marks_lost=sum(r.marks_lost for r in results if r.style is style),
+        )
+        for style in QuestionStyle
+        if any(r.style is style for r in results)
+    ]
 
 
 def chapter_results(results: Sequence[QuestionResult]) -> list[ChapterResult]:
@@ -848,6 +945,7 @@ def analyze_attempt(
         rushing=rushing,
         predicted=predicted,
         question_results=results,
+        style_losses=style_losses(results),
     )
 
 
@@ -871,6 +969,61 @@ def hardest_question(metrics: Sequence[StudentMetrics]) -> HardestQuestion | Non
         if best is None or (candidate.wrong, candidate.marks_lost_total) > (best.wrong, best.marks_lost_total):
             best = candidate
     return best if best is not None and best.wrong > 0 else None
+
+
+def question_stats(metrics: Sequence[StudentMetrics]) -> list[QuestionStat]:
+    """Per question: right/wrong/skipped counts, percent right, and the most common wrong answer."""
+    if not metrics:
+        return []
+    stats: list[QuestionStat] = []
+    for i, first in enumerate(metrics[0].question_results):
+        rs = [m.question_results[i] for m in metrics]
+        right = sum(r.outcome is Outcome.CORRECT for r in rs)
+        wrong_answers = [wrong_answer_key(r.type, r.answer) for r in rs if r.outcome is Outcome.WRONG and r.answer is not None]
+        common, count = (None, 0)
+        if wrong_answers:
+            tally = {a: wrong_answers.count(a) for a in dict.fromkeys(wrong_answers)}
+            common, count = max(tally.items(), key=lambda kv: kv[1])  # ties: the one chosen first
+        stats.append(
+            QuestionStat(
+                position=first.position,
+                question_id=first.question_id,
+                chapter=first.chapter,
+                topic=first.topic,
+                type=first.type,
+                right=right,
+                wrong=len(wrong_answers),
+                skipped=sum(r.outcome is Outcome.SKIPPED for r in rs),
+                right_percent=percent(right, len(rs)),
+                common_wrong=common,
+                common_wrong_count=count,
+                shared_mistake=count >= SHARED_MISTAKE_MIN_STUDENTS and 2 * count > len(wrong_answers),
+            )
+        )
+    return stats
+
+
+def score_distribution(scores: Sequence[int]) -> list[ScoreBin]:
+    """Students per score band. Bands are equal width (a multiple of 4 marks), at most 6 of them."""
+    if not scores:
+        return []
+    low, high = min(scores), max(scores)
+    width = SCORE_BIN_MIN_WIDTH * math.ceil(math.ceil((high - low + 1) / SCORE_BINS_MAX) / SCORE_BIN_MIN_WIDTH)
+    start = (low // width) * width
+    bins = []
+    for b in range(start, high + 1, width):
+        bins.append(ScoreBin(low=b, high=b + width - 1, students=sum(b <= x < b + width for x in scores)))
+    return bins
+
+
+def _class_style_losses(metrics: Sequence[StudentMetrics]) -> list[StyleLoss]:
+    """Per style: questions in the paper and the marks every student lost on them."""
+    if not metrics:
+        return []
+    return [
+        StyleLoss(style=item.style, questions=item.questions, marks_lost=sum(m.style_losses[i].marks_lost for m in metrics))
+        for i, item in enumerate(metrics[0].style_losses)
+    ]
 
 
 def analyze_class(
@@ -965,4 +1118,60 @@ def analyze_class(
         reteach=reteach,
         guessers=[s.label for s in students if s.guessing_flagged],
         rushers=[s.label for s in students if s.rushing_flagged],
+        style_losses=_class_style_losses(metrics),
+        question_stats=question_stats(metrics),
+        score_distribution=score_distribution(scores),
+    )
+
+
+# --------------------------------------------------------------------------- one student against the class
+
+
+class ChapterCompare(BaseModel):
+    """One chapter: this student's accuracy and the class's, in percent."""
+
+    unit_id: str
+    chapter: str
+    you_percent: int
+    class_percent: int
+
+
+class Comparison(BaseModel):
+    """One student against the class that has submitted so far. Changes as more students submit."""
+
+    class_size: int
+    rank: int = Field(description="1 + the number of students with a higher score; ties share a rank")
+    score: int
+    class_mean_score: float
+    max_score: int
+    chapters: list[ChapterCompare]
+    questions: list[QuestionStat] = Field(description="Class result per question, in paper order")
+
+
+def compare_student(attempt_id: str, class_view: ClassMetrics) -> Comparison | None:
+    """The student's rank, the class average and chapter accuracy against the class.
+
+    Returns None when the student is not in the class view or is the only submission (nothing to
+    compare against yet).
+    """
+    index = next((i for i, s in enumerate(class_view.students) if s.attempt_id == attempt_id), None)
+    if index is None or class_view.submissions < 2:
+        return None
+    me = class_view.students[index]
+    chapters = []
+    for c in class_view.chapters:
+        cell = c.cells[index]
+        if cell.accuracy_percent is not None:
+            chapters.append(
+                ChapterCompare(unit_id=c.unit_id, chapter=c.chapter, you_percent=cell.accuracy_percent, class_percent=c.class_accuracy_percent)
+            )
+    chapters.sort(key=lambda c: unit_order(c.unit_id))
+    return Comparison(
+        class_size=class_view.submissions,
+        rank=1 + sum(s.score > me.score for s in class_view.students),
+        score=me.score,
+        class_mean_score=class_view.mean_score,
+        max_score=class_view.max_score,
+        chapters=chapters,
+        questions=class_view.question_stats,
     )

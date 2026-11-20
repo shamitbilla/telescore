@@ -34,7 +34,13 @@
     "yourAnswer": "Your answer",
     "correctAnswer": "Correct answer",
     "notAnswered": "Not answered",
-    "diagramAlt": "Diagram for question {n}"
+    "diagramAlt": "Diagram for question {n}",
+    "compareTitle": "You against the class",
+    "compareNote": "Share of questions right in each chapter.",
+    "compareYou": "You",
+    "compareClass": "Class",
+    "showDetails": "Show details",
+    "compareValue": "You {you}%, class {cls}%"
   },
   "mr": {
     "languageGroup": "अहवालाची भाषा",
@@ -71,6 +77,12 @@
     "yourAnswer": "तुमचे उत्तर",
     "correctAnswer": "बरोबर उत्तर",
     "notAnswered": "उत्तर दिले नाही",
-    "diagramAlt": "प्रश्न {n} ची आकृती"
+    "diagramAlt": "प्रश्न {n} ची आकृती",
+    "compareTitle": "तुम्ही आणि वर्ग",
+    "compareNote": "प्रत्येक चॅप्टरमध्ये बरोबर उत्तरांची टक्केवारी.",
+    "compareYou": "तुम्ही",
+    "compareClass": "वर्ग",
+    "showDetails": "तपशील दाखवा",
+    "compareValue": "तुम्ही {you}%, वर्ग {cls}%"
   }
 }

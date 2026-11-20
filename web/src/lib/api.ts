@@ -166,6 +166,31 @@ export interface StudentMetrics {
   question_results: QuestionResult[];
 }
 
+export interface ChapterCompare {
+  unit_id: string;
+  chapter: string;
+  you_percent: number;
+  class_percent: number;
+}
+
+/** Rank, class average and class results against the class so far (null while you are the only submission). */
+export interface StudentInsights {
+  class_size: number;
+  rank: number;
+  rank_text: string;
+  average_text: string;
+  style_text: string | null;
+  chapters: ChapterCompare[];
+  questions: { position: number; right_percent: number; text: string }[];
+}
+
+export interface ClassInsights {
+  style_text: string | null;
+  questions: { position: number; right_percent: number; common_wrong: string | null; shared_mistake: boolean; text: string | null }[];
+  score_distribution: { low: number; high: number; students: number }[];
+  not_submitted: number;
+}
+
 export interface StudentReport {
   attempt_id: string;
   language: Lang;
@@ -173,6 +198,7 @@ export interface StudentReport {
   upgrade: UpgradeStatus;
   metrics: StudentMetrics;
   report: ReportContent;
+  insights: StudentInsights | null;
 }
 
 export interface ClassStudent {
@@ -203,7 +229,23 @@ export interface ClassChapter {
   cells: { correct: number; questions: number; accuracy_percent: number | null }[];
 }
 
+export interface QuestionStat {
+  position: number;
+  question_id: string;
+  chapter: string;
+  topic: string;
+  type: QuestionType;
+  right: number;
+  wrong: number;
+  skipped: number;
+  right_percent: number;
+  common_wrong: string | null;
+  common_wrong_count: number;
+  shared_mistake: boolean;
+}
+
 export interface ClassMetrics {
+  question_stats: QuestionStat[];
   paper_id: string;
   submissions: number;
   questions: number;
@@ -254,6 +296,7 @@ export interface PaperResults {
   students: { label: string; nickname: string; attempt_id: string; score: number }[];
   metrics: ClassMetrics;
   class_report: ClassReport | null;
+  insights: ClassInsights;
 }
 
 /** An API error with the HTTP status and the server's message. */

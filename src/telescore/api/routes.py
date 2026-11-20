@@ -11,6 +11,7 @@ from telescore.core.errors import ConflictError, NotFoundError
 from telescore.core.models import Language, Paper, QuestionType, Report, ReportContent, ReportPath, UpgradeStatus
 from telescore.engine.analyzer import ClassMetrics, StudentMetrics
 from telescore.engine.blueprint_view import BlueprintView
+from telescore.engine.insights import ClassInsights, StudentInsights, class_insights, student_insights
 from telescore.engine.paper_maker import DEFAULT_CLASS_ID, DEFAULT_QUESTION_COUNT, MAX_QUESTION_COUNT, make_paper
 from telescore.engine.report_service import (
     class_metrics,
@@ -126,6 +127,9 @@ class StudentReportResponse(BaseModel):
     upgrade: UpgradeStatus = Field(description="Progress of the English Gemini rewrite")
     metrics: StudentMetrics
     report: ReportContent
+    insights: StudentInsights | None = Field(
+        default=None, description="Rank, class average, chapters and per-question results against the class so far; None while this is the only submission"
+    )
 
 
 class SubmissionSummary(BaseModel):
@@ -158,6 +162,7 @@ class PaperResults(BaseModel):
     students: list[SubmissionSummary]
     metrics: ClassMetrics
     class_report: ClassReportResponse | None = Field(description="Covers every submission; None until one arrives")
+    insights: ClassInsights = Field(description="Style sentence, per-question results, score distribution, not submitted")
 
 
 # --------------------------------------------------------------------------- routes
@@ -256,7 +261,7 @@ def get_student_report(attempt_id: str, state: State, lang: Language = Language.
 
     lang=mr returns the rule-based Marathi report straight away (written by code, no model call),
     with the same numbers as the English one."""
-    submitted_attempt_paper(state.store, attempt_id)  # 404 / 409 before any work
+    paper = submitted_attempt_paper(state.store, attempt_id)  # 404 / 409 before any work
     report = create_student_report(state.reports, attempt_id)
     if upgrade_is_lost(report):
         report = mark_upgrade_failed(state.store, report)
@@ -269,6 +274,7 @@ def get_student_report(attempt_id: str, state: State, lang: Language = Language.
             upgrade=report.upgrade,
             metrics=metrics,
             report=rule_based_student_report(metrics, lang).content,
+            insights=_student_insights(state, paper.paper_id, metrics, lang),
         )
     if report.upgrade is UpgradeStatus.PENDING:  # never blocks: the phone polls until the upgrade is done
         _start_student_upgrade(state, attempt_id)
@@ -277,9 +283,16 @@ def get_student_report(attempt_id: str, state: State, lang: Language = Language.
         language=Language.EN,
         path=report.path,
         upgrade=report.upgrade,
-        metrics=StudentMetrics.model_validate(report.metrics),
+        metrics=metrics,
         report=report.content,
+        insights=_student_insights(state, paper.paper_id, metrics, Language.EN),
     )
+
+
+def _student_insights(state: AppState, paper_id: str, metrics: StudentMetrics, lang: Language) -> StudentInsights | None:
+    """Rank and class comparison, recomputed on every request (they change as others submit)."""
+    class_view, _, _ = class_metrics(state.reports, paper_id)
+    return student_insights(metrics, class_view, lang)
 
 
 def _class_report_response(report: Report, lang: Language = Language.EN) -> ClassReportResponse:
@@ -324,6 +337,7 @@ def get_paper_results(paper_id: str, state: State, lang: Language = Language.EN)
         ],
         metrics=metrics,
         class_report=_class_report_response(report, lang) if report else None,
+        insights=class_insights(metrics, in_progress, lang),
     )
 
 
