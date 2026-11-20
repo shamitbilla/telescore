@@ -11,7 +11,7 @@
  * ever reaches the model); this screen adds the nickname next to each label.
  */
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
-import { api, type ClassInsights, type ClassMetrics, type ClassReport, type ClassStudent, type PaperResults, type StudentPaper } from "../lib/api";
+import { api, ApiError, type ClassInsights, type ClassMetrics, type ClassReport, type ClassStudent, type PaperResults, type StudentPaper } from "../lib/api";
 import { MathText } from "../lib/MathText";
 import { ErrorBox, Skeleton } from "./ui";
 
@@ -54,6 +54,7 @@ export function ResultsPanel({ paperId, pollMs = POLL_MS, compact = false }: Res
   const [results, setResults] = useState<PaperResults | null>(null);
   const [paper, setPaper] = useState<StudentPaper | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [gone, setGone] = useState(false); // the paper does not exist (any more)
   const [stopped, setStopped] = useState(false); // polling ended after POLL_LIMIT_MS
   const [restart, setRestart] = useState(0); // bump to poll again
 
@@ -70,7 +71,12 @@ export function ResultsPanel({ paperId, pollMs = POLL_MS, compact = false }: Res
         setResults(r);
         setError(null);
       } catch (e) {
-        if (!cancelled) setError(e instanceof Error ? e.message : String(e));
+        if (cancelled) return;
+        if (e instanceof ApiError && e.status === 404) {
+          setGone(true); // the paper no longer exists (for example after a reset): stop asking
+          return;
+        }
+        setError(e instanceof Error ? e.message : String(e));
       }
       if (cancelled) return;
       if (Date.now() - startedAt >= POLL_LIMIT_MS) setStopped(true);
@@ -80,6 +86,7 @@ export function ResultsPanel({ paperId, pollMs = POLL_MS, compact = false }: Res
       if (!document.hidden && !cancelled) void poll(); // catch up at once when the tab comes back
     };
     setStopped(false);
+    setGone(false);
     document.addEventListener("visibilitychange", onVisibility);
     void poll();
     api.paper(paperId).then((p) => !cancelled && setPaper(p), () => undefined); // only for the hardest question's text
@@ -103,12 +110,13 @@ export function ResultsPanel({ paperId, pollMs = POLL_MS, compact = false }: Res
           </button>
         </p>
       )}
-      {error && (
+      {gone && <p className="mt-4 text-muted">This test no longer exists, so there are no results to show.</p>}
+      {error && !gone && (
         <div className="mt-3">
           <ErrorBox>Could not load results: {error}. Trying again every few seconds.</ErrorBox>
         </div>
       )}
-      {!results && !error && <div role="status" className="mt-4 space-y-3"><span className="sr-only">Loading results…</span><Skeleton className="h-20 w-full" /><Skeleton className="h-40 w-full" /></div>}
+      {!results && !error && !gone && <div role="status" className="mt-4 space-y-3"><span className="sr-only">Loading results…</span><Skeleton className="h-20 w-full" /><Skeleton className="h-40 w-full" /></div>}
       {results && <Summary results={results} />}
       {results && results.submissions > 0 && <ScoreSpread insights={results.insights} />}
       {results && results.submissions === 0 && (

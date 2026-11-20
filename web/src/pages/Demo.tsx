@@ -32,6 +32,7 @@ export function Demo() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [studentRun, setStudentRun] = useState(0); // bump to remount the phone for another student
+  const [verifiedId, setVerifiedId] = useState<string | null>(null); // the paper in the URL exists
   const started = useRef(false);
 
   const startNew = useCallback(async () => {
@@ -65,7 +66,8 @@ export function Demo() {
   useEffect(() => {
     if (!paperId) return;
     let cancelled = false;
-    api.paper(paperId).catch((e: unknown) => {
+    setVerifiedId(null);
+    api.paper(paperId).then(() => !cancelled && setVerifiedId(paperId)).catch((e: unknown) => {
       if (!cancelled && e instanceof ApiError && e.status === 404) void startNew();
     });
     return () => {
@@ -95,7 +97,7 @@ export function Demo() {
             <ErrorBox>Could not start the demo: {error}</ErrorBox>
           </div>
         )}
-        {!paperId ? (
+        {!paperId || verifiedId !== paperId ? (
           <p role="status" className="p-10 text-center text-muted">
             Making a 5-question test…
           </p>

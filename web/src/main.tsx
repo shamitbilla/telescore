@@ -15,6 +15,15 @@ const BlueprintExplainer = lazy(() =>
   import("./pages/BlueprintExplainer").then((m) => ({ default: m.BlueprintExplainer })),
 );
 
+// After a new deploy, an open tab may ask for a page chunk that no longer exists. Reload once to get the new build.
+window.addEventListener("vite:preloadError", (event) => {
+  event.preventDefault();
+  if (sessionStorage.getItem("telescore-reloaded") !== "1") {
+    sessionStorage.setItem("telescore-reloaded", "1");
+    window.location.reload();
+  }
+});
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <BrowserRouter>
