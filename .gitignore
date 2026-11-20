@@ -17,3 +17,9 @@ service-account*.json
 .venv/
 __pycache__/
 *.pyc
+*.egg-info/
+.pytest_cache/
+build/
+
+# Windows download metadata (WSL)
+*:Zone.Identifier

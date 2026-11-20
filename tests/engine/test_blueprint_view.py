@@ -1,0 +1,111 @@
+"""Tests for the teacher blueprint view."""
+
+import json
+import random
+from typing import Any
+
+import pytest
+
+from telescore.core.models import Blueprint
+from telescore.core.syllabus import UNIT_IDS
+from telescore.engine.blueprint_view import build_blueprint_view
+
+
+def _all_keys(obj: Any) -> set[str]:
+    """Every dict key anywhere in a JSON-like structure."""
+    if isinstance(obj, dict):
+        return set(obj) | {k for v in obj.values() for k in _all_keys(v)}
+    if isinstance(obj, list):
+        return {k for v in obj for k in _all_keys(v)}
+    return set()
+
+
+def _with_expected(blueprint: Blueprint, expected: list[float]) -> Blueprint:
+    """Copy of the blueprint with new expected_questions per chapter (weights kept consistent)."""
+    total = sum(expected)
+    chapters = [
+        c.model_copy(update={"expected_questions": e, "weight": e / total})
+        for c, e in zip(blueprint.chapters, expected)
+    ]
+    return blueprint.model_copy(update={"chapters": chapters})
+
+
+def test_questions_sum_to_25(blueprint: Blueprint) -> None:
+    view = build_blueprint_view(blueprint)
+    assert view.total_questions == 25
+    assert sum(c.questions for c in view.chapters) == 25
+
+
+@pytest.mark.parametrize("trial", range(100))
+def test_questions_sum_to_25_for_any_expected_values(blueprint: Blueprint, trial: int) -> None:
+    rng = random.Random(trial)
+    expected = [rng.uniform(0, 3) for _ in blueprint.chapters]
+    view = build_blueprint_view(_with_expected(blueprint, expected))
+    assert sum(c.questions for c in view.chapters) == 25
+
+
+def test_sums_to_25_even_when_expected_values_do_not(blueprint: Blueprint) -> None:
+    expected = [c.expected_questions * 0.97 for c in blueprint.chapters]  # sums to 24.25
+    view = build_blueprint_view(_with_expected(blueprint, expected))
+    assert sum(c.questions for c in view.chapters) == 25
+
+
+def test_counts_are_whole_numbers_near_expected(blueprint: Blueprint) -> None:
+    by_unit = {c.unit_id: c for c in blueprint.chapters}
+    for chapter in build_blueprint_view(blueprint).chapters:
+        assert abs(chapter.questions - by_unit[chapter.unit_id].expected_questions) < 1
+
+
+def test_zero_chapters_say_probably_none_with_chance(blueprint: Blueprint) -> None:
+    view = build_blueprint_view(blueprint)
+    zero = [c for c in view.chapters if c.questions == 0]
+    assert {c.unit_id for c in zero} == {"U15", "U20"}
+    for chapter in zero:
+        p_appears = blueprint.chapter(chapter.unit_id).p_appears
+        assert chapter.probably_none
+        assert chapter.chance_percent == round(p_appears * 100)
+        assert chapter.label == f"probably none ({chapter.chance_percent}% chance)"
+    assert all(not c.probably_none for c in view.chapters if c.questions > 0)
+
+
+def test_labels_for_nonzero_chapters(blueprint: Blueprint) -> None:
+    labels = {c.questions: c.label for c in build_blueprint_view(blueprint).chapters}
+    assert labels[1] == "1 question"
+    assert labels[2] == "2 questions"
+
+
+def test_range_and_validation_never_included(blueprint: Blueprint) -> None:
+    dumped = json.loads(build_blueprint_view(blueprint).model_dump_json())
+    keys = _all_keys(dumped)
+    assert "range" not in keys
+    assert "validation" not in keys
+    assert "avg_error_questions_per_chapter" not in keys
+
+
+def test_style_is_whole_percentages_summing_to_100(blueprint: Blueprint) -> None:
+    for chapter in build_blueprint_view(blueprint).chapters:
+        s = chapter.style
+        assert s.numerical_percent + s.calculation_percent + s.theory_percent == 100
+
+
+def test_trend_has_both_shares_as_percent(blueprint: Blueprint) -> None:
+    by_unit = {c.unit_id: c for c in blueprint.chapters}
+    for chapter in build_blueprint_view(blueprint).chapters:
+        source = by_unit[chapter.unit_id].trend
+        assert chapter.trend.direction == source.direction
+        assert chapter.trend.share_2024_percent == round(source.share_2024 * 100, 1)
+        assert chapter.trend.share_2025_percent == round(source.share_2025 * 100, 1)
+
+
+def test_topics_flag_repeated_patterns(blueprint: Blueprint) -> None:
+    for chapter in build_blueprint_view(blueprint).chapters:
+        for topic in chapter.topics:
+            assert topic.has_repeated_pattern == any(p.repeated for p in topic.patterns)
+    flagged = [t for c in build_blueprint_view(blueprint).chapters for t in c.topics if t.has_repeated_pattern]
+    assert flagged, "fixture should have at least one repeated pattern"
+
+
+def test_chapters_sorted_most_questions_first(blueprint: Blueprint) -> None:
+    counts = [c.questions for c in build_blueprint_view(blueprint).chapters]
+    assert counts == sorted(counts, reverse=True)
+    assert {c.unit_id for c in build_blueprint_view(blueprint).chapters} == set(UNIT_IDS)
