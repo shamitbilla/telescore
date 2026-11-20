@@ -9,6 +9,8 @@ A draft (from the rules or from Gemini) passes only if:
   through a placeholder of that kind or by writing a chapter/topic name from the facts.
 
 fill() then swaps each placeholder for its value. Only code ever writes a number.
+filled_problems() checks the filled text once more: a word written next to a placeholder that
+already contains it ("{submissions_label} students" -> "3 students students") is rejected.
 """
 
 import re
@@ -31,6 +33,8 @@ GENERIC_ADVICE = re.compile(
     r")\b",
     re.IGNORECASE,
 )
+
+REPEATED_WORD = re.compile(r"\b([^\W\d_]+)\s+\1\b", re.IGNORECASE)
 
 ANCHOR_LITERAL_KINDS = frozenset({FactKind.CHAPTER, FactKind.TOPIC})
 
@@ -97,3 +101,13 @@ def fill(content: ReportContent, facts: Facts) -> ReportContent:
         return PLACEHOLDER.sub(lambda m: format_value(facts[m.group(1)].value), text)
 
     return ReportContent(headline=sub(content.headline), actions=[sub(a) for a in content.actions])
+
+
+def filled_problems(content: ReportContent) -> list[str]:
+    """Problems only visible after filling: a word repeated back to back. Empty means it passes."""
+    found: list[str] = []
+    for label, text in [("headline", content.headline)] + [(f"action {i}", a) for i, a in enumerate(content.actions, 1)]:
+        repeated = REPEATED_WORD.search(text)
+        if repeated:
+            found.append(f'{label} repeats a word after filling ("{repeated.group(0)}"); the placeholder already contains it')
+    return found

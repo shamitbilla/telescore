@@ -1,5 +1,7 @@
 """Report endpoints end to end: submit -> rule-based report at once -> Gemini upgrade -> class report."""
 
+import time
+
 from fastapi.testclient import TestClient
 
 from telescore.core.errors import GeminiUnavailableError
@@ -28,10 +30,11 @@ def _take(client: TestClient, paper_id: str, questions: list[dict], nickname: st
 
 
 def _until_upgraded(client: TestClient, attempt_id: str) -> dict:
-    for _ in range(20):
+    for _ in range(100):
         body = client.get(f"/api/attempts/{attempt_id}/report").json()
         if body["upgrade"] != "pending":
             return body
+        time.sleep(0.05)
     raise AssertionError("upgrade never finished")
 
 
@@ -113,3 +116,28 @@ def test_class_report_in_marathi(client: TestClient) -> None:
     body = client.get(f"/api/papers/{paper_id}/results?lang=mr").json()
     assert body["class_report"]["language"] == "mr" and body["class_report"]["path"] == "rules"
     assert "विद्यार्थी" in body["class_report"]["report"]["headline"]
+
+
+def test_report_get_never_waits_for_gemini(settings, store) -> None:  # type: ignore[no-untyped-def]
+    import threading
+
+    from telescore.api.app import create_app
+    from telescore.storage.diagrams import LocalDiagramStore
+    from tests.fakes import echo_draft
+
+    gate = threading.Event()
+
+    def slow(prompt: str, system: str | None):  # type: ignore[no-untyped-def]
+        gate.wait(10)
+        return echo_draft(prompt, system)
+
+    app = create_app(settings=settings, store=store, diagrams=LocalDiagramStore(settings.diagrams_dir), gemini=FakeGemini(slow))
+    with TestClient(app) as client:
+        paper_id, questions = _paper(client)
+        attempt_id = _take(client, paper_id, questions, "Rocket", 30)
+        started = time.perf_counter()
+        body = client.get(f"/api/attempts/{attempt_id}/report").json()
+        assert time.perf_counter() - started < 1.0
+        assert body["path"] == "rules" and body["upgrade"] == "pending"
+        gate.set()
+        assert _until_upgraded(client, attempt_id)["path"] == "gemini"

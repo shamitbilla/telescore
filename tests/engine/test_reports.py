@@ -305,3 +305,23 @@ def test_rules_first_then_upgrade(store, bank, blueprint) -> None:  # type: igno
     assert upgraded.content.headline.startswith("Gemini: ")
     assert upgraded.metrics == first.metrics and upgraded.facts == first.facts
     assert all("Rocket" not in prompt for prompt, _ in gemini.calls)
+
+
+def test_word_repeated_after_filling_is_rejected_and_regenerated() -> None:
+    """The live bug: Gemini wrote "{submissions_label} students" -> "3 students students"."""
+    m = class_for([[("c", 60)] * 5, [("c", 60)] + [("w", 2)] * 4, [("c", 90)] * 3 + [("w", 10)] * 2])
+    rules = rule_based_class_report(m)
+    bad = rules.draft.model_copy(update={"headline": "{submissions_label} students submitted."})
+    gemini = FakeGemini(bad, rules.draft)
+    written = gemini_rewrite(gemini, rules, "a teacher", "t")
+    assert written is not None and written.path is ReportPath.GEMINI_RETRY
+    assert 'repeats a word after filling ("students students")' in gemini.calls[1][0]
+
+
+def test_filled_problems() -> None:
+    from telescore.engine.report_text import filled_problems
+
+    ok = ReportContent(headline="3 students submitted.", actions=["Questions 3 and 5.", "प्रश्न 3 आणि 5.", "Re-teach Optics."])
+    assert filled_problems(ok) == []
+    bad = ok.model_copy(update={"actions": ["Talk to the the class.", "a", "b"]})
+    assert filled_problems(bad) == ['action 1 repeats a word after filling ("the the"); the placeholder already contains it']

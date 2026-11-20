@@ -1,11 +1,10 @@
 """Background report jobs, deduplicated by key.
 
-Submitting an attempt starts its report in a worker thread, so the phone gets its answer at
-once. The report endpoint then waits a little for the same job (never starts a second one).
+Submitting an attempt stores its rule-based report and starts the Gemini rewrite in a worker
+thread, so the phone gets its answer at once. Polls join the same job (never start a second).
 
-Why waiting matters on Cloud Run: CPU is only guaranteed while a request is open. A job left
-running after the submit response could be throttled; the student's polling request keeps the
-instance busy until the report is ready. If a different instance gets the poll, it starts the
+The service runs with CPU always allocated (min-instances 1, no CPU throttling), so a job keeps
+running after the response that started it. If a different instance gets a poll, it starts the
 job itself; reports have fixed ids, so a duplicate run just overwrites the same document.
 """
 

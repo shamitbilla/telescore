@@ -125,7 +125,7 @@ def class_facts(m: ClassMetrics, lang: Language = Language.EN) -> Facts:
     rushers = [label("student", lang, n=s.number) for s in m.students if s.rushing_flagged]
     f: Facts = {
         "submissions": Fact(value=m.submissions, meaning="students who submitted"),
-        "submissions_label": Fact(value=students_label(m.submissions, lang), meaning="students who submitted, as words"),
+        "submissions_label": Fact(value=students_label(m.submissions, lang), meaning='students who submitted, with the word, e.g. "N students" (never add "students" after it)'),
         "mean_score": Fact(value=m.mean_score, meaning="class average score"),
         "max_score": Fact(value=m.max_score, meaning="highest possible marks on this test"),
         "highest_score": Fact(value=m.highest_score, meaning="best score in the class"),
@@ -146,7 +146,7 @@ def class_facts(m: ClassMetrics, lang: Language = Language.EN) -> Facts:
     if m.hardest_question:
         h = m.hardest_question
         f["hardest_question"] = Fact(value=questions_label([h.position], lang), meaning="the question most students got wrong", kind=FactKind.QUESTION)
-        f["hardest_question_wrong"] = Fact(value=students_label(h.wrong, lang), meaning="how many got hardest_question wrong, as words")
+        f["hardest_question_wrong"] = Fact(value=students_label(h.wrong, lang), meaning='how many got hardest_question wrong, with the word, e.g. "N students" (never add "students" after it)')
         f["hardest_question_topic"] = Fact(value=h.topic, meaning="topic of hardest_question", kind=FactKind.TOPIC)
         f["hardest_question_chapter"] = Fact(value=h.chapter, meaning="chapter of hardest_question", kind=FactKind.CHAPTER)
         f["hardest_question_marks_lost"] = Fact(value=h.marks_lost_total, meaning="marks the class lost on hardest_question")

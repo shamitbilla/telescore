@@ -38,7 +38,6 @@ from telescore.api.state import AppState
 logger = logging.getLogger(__name__)
 
 DIAGRAM_CACHE_SECONDS = 86400
-UPGRADE_WAIT_SECONDS = 2.5  # a poll waits this long for a running rewrite (keeps Cloud Run CPU allocated)
 
 router = APIRouter(prefix="/api")
 
@@ -271,11 +270,8 @@ def get_student_report(attempt_id: str, state: State, lang: Language = Language.
             metrics=metrics,
             report=rule_based_student_report(metrics, lang).content,
         )
-    if report.upgrade is UpgradeStatus.PENDING:
-        state.jobs.wait(
-            f"student:{attempt_id}", lambda: upgrade_student_report(state.reports, attempt_id), UPGRADE_WAIT_SECONDS
-        )
-        report = create_student_report(state.reports, attempt_id)
+    if report.upgrade is UpgradeStatus.PENDING:  # never blocks: the phone polls until the upgrade is done
+        _start_student_upgrade(state, attempt_id)
     return StudentReportResponse(
         attempt_id=attempt_id,
         language=Language.EN,

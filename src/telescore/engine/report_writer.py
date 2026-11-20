@@ -4,8 +4,8 @@
   (engine.report_rules). This is the main report and is always available.
 - gemini_rewrite(): Gemini rewrites that draft to read more naturally. It sees only named facts
   with their meanings and the rule-based draft, and must write every number as a {placeholder}.
-  Code rejects any digit, unknown placeholder, field name, generic advice or vague action
-  (engine.report_text), regenerates once with the reasons, and otherwise keeps the rule-based
+  Code rejects any digit, unknown placeholder, field name, generic advice, vague action
+  or word repeated after filling (engine.report_text), regenerates once with the reasons, and otherwise keeps the rule-based
   report. Code fills in the values.
 
 Languages: the rule-based report exists in English and Marathi (engine.report_translations).
@@ -28,7 +28,7 @@ from telescore.core.models import Language, ReportContent, ReportPath
 from telescore.engine.analyzer import ClassMetrics, StudentMetrics
 from telescore.engine.report_facts import Facts, FactKind, class_facts, student_facts
 from telescore.engine.report_rules import class_draft, student_draft
-from telescore.engine.report_text import fill, problems
+from telescore.engine.report_text import fill, filled_problems, problems
 
 logger = logging.getLogger(__name__)
 
@@ -72,9 +72,12 @@ class RuleCopyError(ValueError):
 def _checked(draft: ReportContent, facts: Facts, path: ReportPath) -> WrittenReport:
     """Fill a draft that must already pass every check."""
     issues = problems(draft, facts)
-    if issues:
+    content = fill(draft, facts) if not issues else None
+    if content is not None:
+        issues = filled_problems(content)
+    if issues or content is None:
         raise RuleCopyError("; ".join(issues))
-    return WrittenReport(draft=draft, content=fill(draft, facts), facts=facts, path=path)
+    return WrittenReport(draft=draft, content=content, facts=facts, path=path)
 
 
 def rule_based_student_report(metrics: StudentMetrics, lang: Language = Language.EN) -> WrittenReport:
@@ -162,10 +165,13 @@ def gemini_rewrite(
             rejected = ["the reply was not valid JSON with a headline and exactly 3 actions"]
             continue
         rejected = problems(draft, rules.facts)
-        if not rejected:
+        content = fill(draft, rules.facts) if not rejected else None
+        if content is not None:
+            rejected = filled_problems(content)
+        if content is not None and not rejected:
             path = ReportPath.GEMINI if attempt == 1 else ReportPath.GEMINI_RETRY
             logger.info("%s report: path=%s", label, path.value)
-            return WrittenReport(draft=draft, content=fill(draft, rules.facts), facts=rules.facts, path=path)
+            return WrittenReport(draft=draft, content=content, facts=rules.facts, path=path)
         logger.warning("%s report: rewrite %d rejected: %s", label, attempt, "; ".join(rejected))
     logger.info("%s report: Gemini rejected twice; keeping rule-based report", label)
     return None
