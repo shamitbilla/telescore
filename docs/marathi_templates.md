@@ -104,3 +104,4 @@ Keep every `{placeholder}` exactly as it is. Numbers stay as 0-9; chapter and to
 | `compareClass` | Class | वर्ग |
 | `showDetails` | Show details | तपशील दाखवा |
 | `compareValue` | You {you}%, class {cls}% | तुम्ही {you}%, वर्ग {cls}% |
+| `show` | Show | दाखवा |

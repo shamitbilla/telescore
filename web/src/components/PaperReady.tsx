@@ -28,7 +28,7 @@ export function PaperReady({ paperId, questionCount, notes = [], onClose }: Pape
   }
 
   return (
-    <section aria-labelledby="paper-ready" className="rounded-2xl border-2 border-brand bg-white p-5 shadow-sm">
+    <section aria-labelledby="paper-ready" className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-200 sm:p-7">
       <div className="flex items-start justify-between gap-4">
         <h2 id="paper-ready" className="text-2xl font-bold text-brand">
           Paper ready: {questionCount} {questionCount === 1 ? "question" : "questions"}
@@ -41,7 +41,7 @@ export function PaperReady({ paperId, questionCount, notes = [], onClose }: Pape
       </div>
       <p className="mt-1 text-muted">Students scan this code or open the link on their phones.</p>
       <div className="mt-5 flex flex-col items-center gap-5 md:flex-row md:items-start">
-        <div className="rounded-xl bg-white p-3 ring-2 ring-line">
+        <div className="rounded-xl bg-white p-3 ring-1 ring-slate-200">
           <QRCodeSVG value={url} size={260} level="M" marginSize={2} title="QR code for the student test link" />
         </div>
         <div className="w-full min-w-0 flex-1 space-y-4">

@@ -10,10 +10,10 @@
  * by Gemini in the background. Reports name students "Student 1", "Student 2"... (no nickname
  * ever reaches the model); this screen adds the nickname next to each label.
  */
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { api, type ClassInsights, type ClassMetrics, type ClassReport, type ClassStudent, type PaperResults, type StudentPaper } from "../lib/api";
 import { MathText } from "../lib/MathText";
-import { ErrorBox } from "./ui";
+import { ErrorBox, Skeleton } from "./ui";
 
 const POLL_MS = 3000;
 
@@ -76,7 +76,7 @@ export function ResultsPanel({ paperId, pollMs = POLL_MS, compact = false }: Res
   }, [paperId, pollMs]);
 
   return (
-    <section aria-labelledby="results-title" className="rounded-2xl border-2 border-line bg-white p-5">
+    <section aria-labelledby="results-title" className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-200 sm:p-7">
       <h2 id="results-title" className="text-2xl font-bold">
         Live results
       </h2>
@@ -85,16 +85,16 @@ export function ResultsPanel({ paperId, pollMs = POLL_MS, compact = false }: Res
           <ErrorBox>Could not load results: {error}. Trying again every few seconds.</ErrorBox>
         </div>
       )}
-      {!results && !error && <p className="mt-3 text-muted">Loading results…</p>}
+      {!results && !error && <div role="status" className="mt-4 space-y-3"><span className="sr-only">Loading results…</span><Skeleton className="h-20 w-full" /><Skeleton className="h-40 w-full" /></div>}
       {results && <Summary results={results} />}
       {results && results.submissions > 0 && <ScoreSpread insights={results.insights} />}
       {results && results.submissions === 0 && (
         <p className="mt-4 text-muted">No submissions yet. Results appear here as soon as a student submits.</p>
       )}
       {results && results.submissions > 0 && (
-        <div className="mt-6 min-w-0 space-y-8">
+        <div className="mt-8 min-w-0 space-y-12">
           <Heatmap metrics={results.metrics} />
-          <div className={compact ? "grid gap-6" : "grid gap-6 lg:grid-cols-3"}>
+          <div className={compact ? "grid grid-cols-[minmax(0,1fr)] gap-8" : "grid grid-cols-[minmax(0,1fr)] gap-8 lg:grid-cols-3"}>
             <Reteach metrics={results.metrics} />
             <TalkTo metrics={results.metrics} />
             <Hardest metrics={results.metrics} paper={paper} insights={results.insights} />
@@ -123,9 +123,9 @@ function Summary({ results }: { results: PaperResults }) {
     { label: "Lowest", value: none ? "–" : String(m.lowest_score), note: none ? undefined : `out of ${m.max_score}` },
   ];
   return (
-    <dl className="mt-4 grid grid-cols-2 gap-px overflow-hidden rounded-xl bg-line md:grid-cols-4" aria-live="polite">
+    <dl className="mt-5 grid grid-cols-2 gap-3 md:grid-cols-4" aria-live="polite">
       {tiles.map((tile) => (
-        <div key={tile.label} className="bg-paper px-4 py-3">
+        <div key={tile.label} className="rise rounded-xl bg-paper px-4 py-3">
           <dt className="text-sm text-muted">{tile.label}</dt>
           <dd className="mt-0.5">
             <span className="text-3xl font-bold">{tile.value}</span>
@@ -180,7 +180,7 @@ function Heatmap({ metrics }: { metrics: ClassMetrics }) {
                     ? `${s.nickname}, ${c.chapter}: ${cell.correct} of ${cell.questions} right (${cell.accuracy_percent}%)`
                     : `${s.nickname}, ${c.chapter}: not asked`;
                   return (
-                    <td key={c.unit_id} title={title} className={`rounded px-2 py-2 text-center font-semibold tabular-nums ${accuracyCell(cell.questions ? cell.accuracy_percent : null)}`}>
+                    <td key={c.unit_id} title={title} style={{ "--i": row } as CSSProperties} className={`fade-in rounded px-2 py-2 text-center font-semibold tabular-nums ${accuracyCell(cell.questions ? cell.accuracy_percent : null)}`}>
                       <span aria-hidden="true">{text}</span>
                       <span className="sr-only">{title}</span>
                     </td>
@@ -218,7 +218,7 @@ function Heatmap({ metrics }: { metrics: ClassMetrics }) {
 
 function Card({ id, title, children }: { id: string; title: string; children: ReactNode }) {
   return (
-    <section aria-labelledby={`${id}-title`} className="border-t-4 border-brand pt-3">
+    <section aria-labelledby={`${id}-title`} className="min-w-0">
       <h3 id={`${id}-title`} className="text-lg font-bold">
         {title}
       </h3>
@@ -294,7 +294,7 @@ function ScoreSpread({ insights }: { insights: ClassInsights }) {
             <span className="text-xs font-semibold tabular-nums" aria-hidden="true">
               {b.students || ""}
             </span>
-            <span className="w-full rounded-t bg-viz-range" style={{ height: b.students ? Math.max(4, (PLOT_PX * b.students) / peak) : 0 }} aria-hidden="true" />
+            <span className="grow-y w-full rounded-t bg-viz-range" style={{ height: b.students ? Math.max(4, (PLOT_PX * b.students) / peak) : 0 }} aria-hidden="true" />
           </li>
         ))}
       </ol>
@@ -312,7 +312,7 @@ function ScoreSpread({ insights }: { insights: ClassInsights }) {
 /** Question by question: percent right and the most chosen wrong answer. Collapsed by default. */
 function QuestionTable({ metrics, insights }: { metrics: ClassMetrics; insights: ClassInsights }) {
   return (
-    <details className="border-t border-line pt-4">
+    <details>
       <summary className="min-h-11 cursor-pointer py-2 text-lg font-bold">Show question by question</summary>
       <div className="relative max-w-full overflow-x-auto">
         <table className="w-full min-w-max text-sm">
@@ -358,9 +358,12 @@ function Hardest({ metrics, paper, insights }: { metrics: ClassMetrics; paper: S
             {shared ? ` ${shared}` : ""}
           </p>
           {question && (
-            <div className="mt-2 max-h-40 overflow-y-auto rounded-lg bg-paper p-3 text-sm leading-relaxed">
-              <MathText text={question.text} block />
-            </div>
+            <details className="mt-2">
+              <summary className="min-h-11 cursor-pointer py-2 text-sm font-semibold text-brand">Show the question</summary>
+              <div className="max-h-48 overflow-y-auto rounded-lg bg-paper p-3 text-sm leading-relaxed">
+                <MathText text={question.text} block />
+              </div>
+            </details>
           )}
         </>
       ) : (
@@ -376,7 +379,7 @@ function ClassReportView({ report, styleText }: { report: ClassReport; styleText
   const m = report.metrics;
   const by = report.path === "rules" ? "Written by Telescore from the results above" : "Worded by Gemini; every number was filled in by code from the results above";
   return (
-    <section aria-labelledby="class-report-title" className="border-t border-line pt-5">
+    <section aria-labelledby="class-report-title" className="rise">
       <h3 id="class-report-title" className="text-xl font-bold">
         Class report
       </h3>

@@ -40,7 +40,8 @@
     "compareYou": "You",
     "compareClass": "Class",
     "showDetails": "Show details",
-    "compareValue": "You {you}%, class {cls}%"
+    "compareValue": "You {you}%, class {cls}%",
+    "show": "Show"
   },
   "mr": {
     "languageGroup": "अहवालाची भाषा",
@@ -83,6 +84,7 @@
     "compareYou": "तुम्ही",
     "compareClass": "वर्ग",
     "showDetails": "तपशील दाखवा",
-    "compareValue": "तुम्ही {you}%, वर्ग {cls}%"
+    "compareValue": "तुम्ही {you}%, वर्ग {cls}%",
+    "show": "दाखवा"
   }
 }

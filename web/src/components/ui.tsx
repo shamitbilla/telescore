@@ -19,7 +19,7 @@ export function Button({
   return (
     <button
       {...props}
-      className={`min-h-12 rounded-xl px-5 py-3 text-base font-semibold transition-colors disabled:cursor-not-allowed ${VARIANTS[variant]} ${className}`}
+      className={`min-h-12 rounded-xl px-5 py-3 text-base font-semibold transition duration-150 active:scale-[0.98] disabled:cursor-not-allowed ${VARIANTS[variant]} ${className}`}
     />
   );
 }
@@ -27,7 +27,7 @@ export function Button({
 /** Top bar with the product name linking home. */
 export function TopBar({ children }: { children?: ReactNode }) {
   return (
-    <header className="border-b border-line bg-white">
+    <header className="bg-white shadow-[0_1px_0_rgba(15,23,42,0.06)]">
       <div className="mx-auto flex max-w-5xl items-center justify-between gap-4 px-4 py-3">
         <Link to="/" className="text-xl font-bold tracking-tight text-brand">
           Telescore
@@ -46,10 +46,20 @@ export function ErrorBox({ children }: { children: ReactNode }) {
   );
 }
 
+/** A grey placeholder bar that pulses while content loads. */
+export function Skeleton({ className = "" }: { className?: string }) {
+  return <div aria-hidden="true" className={`animate-pulse rounded-lg bg-slate-200/70 ${className}`} />;
+}
+
+/** Placeholder lines while a page loads; the label is read out by screen readers. */
 export function Loading({ label = "Loading" }: { label?: string }) {
   return (
-    <p role="status" className="p-6 text-center text-muted">
-      {label}…
-    </p>
+    <div role="status" className="space-y-3 p-6">
+      <span className="sr-only">{label}…</span>
+      <Skeleton className="h-8 w-2/3" />
+      <Skeleton className="h-4 w-full" />
+      <Skeleton className="h-4 w-5/6" />
+      <Skeleton className="h-24 w-full" />
+    </div>
   );
 }

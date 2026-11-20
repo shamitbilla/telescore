@@ -56,6 +56,7 @@ export function BlueprintExplainer() {
         {map && (
           <>
             <article
+              lang="en"
               aria-label={map.heading}
               className="mx-auto flex aspect-[1/1.414] w-full flex-col rounded-md bg-white px-[5%] pb-[5%] pt-[4%] shadow-[0_8px_40px_rgba(15,23,42,0.10)]"
             >
@@ -93,11 +94,11 @@ function Tile({ tile, selected, onToggle }: { tile: MapTile; selected: boolean; 
         aria-pressed={selected}
         aria-label={`${tile.name}: ${tile.label}`}
         style={{ animationDelay: `${tile.order * STAGGER_MS}ms` }}
-        className={`tile-in @container flex h-full w-full flex-col items-start justify-start overflow-hidden rounded-md p-[7%] text-left text-ink transition-[transform,box-shadow] duration-150 hover:shadow-md active:scale-[0.98] ${GROUP_FILL[tile.group] ?? GROUP_FILL.others} ${
+        className={`tile-in @container flex h-full w-full flex-col items-start justify-start overflow-hidden rounded-md p-1.5 text-left sm:p-2 text-ink transition-[transform,box-shadow] duration-150 hover:shadow-md active:scale-[0.98] ${GROUP_FILL[tile.group] ?? GROUP_FILL.others} ${
           selected ? "ring-2 ring-brand ring-offset-1" : ""
         }`}
       >
-        <span className="line-clamp-4 break-words text-[0.62rem] font-semibold leading-[1.15] sm:text-[0.8rem]">{tile.name}</span>
+        <span className="line-clamp-4 shrink-0 hyphens-auto [overflow-wrap:anywhere] text-[0.62rem] font-semibold leading-[1.15] sm:text-[0.8rem]">{tile.name}</span>
         <span className="mt-0.5 hidden text-[0.7rem] leading-tight text-ink/70 @min-[6.5rem]:block">{tile.label}</span>
       </button>
     </div>

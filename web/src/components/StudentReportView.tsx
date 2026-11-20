@@ -10,11 +10,11 @@
  * time per question, what to do next, question review.
  * Every number on screen comes from StudentMetrics; nothing is computed from text.
  */
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { api, type Lang, type Outcome, type StudentInsights, type QuestionResult, type StudentMetrics, type StudentPaper, type StudentReport } from "../lib/api";
 import { MathText } from "../lib/MathText";
 import { fmt, LABELS, type Labels } from "../i18n";
-import { ErrorBox } from "./ui";
+import { ErrorBox, Skeleton } from "./ui";
 
 const UPGRADE_POLL_MS = 2000;
 const ERROR_RETRY_MS = 4000;
@@ -68,9 +68,13 @@ export function StudentReportView({ paper, attemptId, nickname }: { paper: Stude
           <ReportBody report={report} paper={paper} t={t} />
         ) : (
           !error && (
-            <p role="status" className="p-8 text-center text-muted">
-              {t.loading}…
-            </p>
+            <div role="status" className="space-y-4 p-5">
+              <span className="sr-only">{t.loading}…</span>
+              <Skeleton className="h-28 w-full" />
+              <Skeleton className="h-6 w-5/6" />
+              <Skeleton className="h-4 w-2/3" />
+              <Skeleton className="h-32 w-full" />
+            </div>
           )
         )}
       </main>
@@ -109,9 +113,10 @@ function ReportBody({ report, paper, t }: { report: StudentReport; paper: Studen
   return (
     <>
       <ScoreBand m={m} t={t} />
-      <div className="space-y-8 px-4 pb-10 pt-5">
-        <div>
-          <p className="text-xl font-semibold leading-snug" aria-live="polite">
+      <div className="space-y-10 px-5 pb-12 pt-6">
+        <Rise i={0}>
+          {/* key = the text: when Gemini's wording replaces the rules' wording it fades in instead of jumping */}
+          <p key={report.report.headline} className="fade-in text-xl font-semibold leading-snug" aria-live="polite">
             {report.report.headline}
           </p>
           {report.insights && (
@@ -119,33 +124,52 @@ function ReportBody({ report, paper, t }: { report: StudentReport; paper: Studen
               {report.insights.rank_text} {report.insights.average_text}
             </p>
           )}
-        </div>
-        <Estimate m={m} t={t} />
-        <MarksLost m={m} t={t} insights={report.insights} />
-        <FixFirst m={m} t={t} />
-        <TimeChart m={m} t={t} />
-        <Section id="actions" title={t.actionsTitle}>
-          <ol className="space-y-3" aria-live="polite">
-            {report.report.actions.map((a, i) => (
-              <li key={i} className="flex gap-3">
-                <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-brand text-sm font-bold text-white" aria-hidden="true">
-                  {i + 1}
-                </span>
-                <span>{a}</span>
-              </li>
-            ))}
-          </ol>
-          {polishing && <p className="mt-3 text-sm text-muted">{t.polishing}</p>}
-        </Section>
+        </Rise>
+        <Rise i={1}>
+          <Estimate m={m} t={t} />
+        </Rise>
+        <Rise i={2}>
+          <Section id="actions" title={t.actionsTitle}>
+            <ol className="space-y-4" aria-live="polite">
+              {report.report.actions.map((a, i) => (
+                <li key={a} className="fade-in flex gap-3">
+                  <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-brand text-sm font-bold text-white" aria-hidden="true">
+                    {i + 1}
+                  </span>
+                  <span>{a}</span>
+                </li>
+              ))}
+            </ol>
+            {polishing && <p className="mt-3 text-sm text-muted">{t.polishing}</p>}
+          </Section>
+        </Rise>
+        <Rise i={3}>
+          <MarksLost m={m} t={t} insights={report.insights} />
+        </Rise>
+        <Rise i={4}>
+          <FixFirst m={m} t={t} />
+        </Rise>
+        <Rise i={5}>
+          <TimeChart m={m} t={t} />
+        </Rise>
         <Review paper={paper} results={m.question_results} insights={report.insights} t={t} />
       </div>
     </>
   );
 }
 
+/** Fades and rises into place, a little after the block above it. */
+function Rise({ i, children }: { i: number; children: ReactNode }) {
+  return (
+    <div className="rise" style={{ "--i": i } as CSSProperties}>
+      {children}
+    </div>
+  );
+}
+
 function Section({ id, title, children }: { id: string; title: string; children: ReactNode }) {
   return (
-    <section aria-labelledby={`${id}-title`} className="border-t border-line pt-5">
+    <section aria-labelledby={`${id}-title`}>
       <h2 id={`${id}-title`} className="mb-3 text-lg font-bold">
         {title}
       </h2>
@@ -168,7 +192,10 @@ function ScoreBand({ m, t }: { m: StudentMetrics; t: Labels }) {
         {t.submitted}. {t.scoreTitle}
       </h1>
       <p className="mt-1 flex items-baseline gap-2">
-        <span className="text-6xl font-bold leading-none">{m.score}</span>
+        <span className="text-6xl font-bold leading-none">
+          <span className="count-up" style={{ "--target": m.score } as CSSProperties} aria-hidden="true" />
+          <span className="sr-only">{m.score}</span>
+        </span>
         <span className="text-xl font-medium text-white/85">{fmt(t.scoreOutOf, { max: m.max_score })}</span>
       </p>
       <p className="mt-3 text-base">{fmt(t.scoreBreakdown, { right: m.correct, wrong: m.wrong, skipped: m.skipped })}</p>
@@ -201,8 +228,8 @@ function Estimate({ m, t }: { m: StudentMetrics; t: Labels }) {
     <Section id="estimate" title={t.estimateTitle}>
       <p className="text-3xl font-bold text-brand">{range}</p>
       <div className="relative mt-4 h-4 rounded-full bg-viz-track" role="img" aria-label={range}>
-        <div className="absolute inset-y-0 rounded-full bg-viz-range" style={{ left: pct(p.low), width: pct(Math.max(p.high - p.low, 1)) }} />
-        <div className="absolute -inset-y-1 w-0.5 rounded bg-ink" style={{ left: pct(p.median) }} />
+        <div className="slide-in absolute inset-y-0 rounded-full bg-viz-range" style={{ left: pct(Math.max(0, p.low)), width: pct(Math.max(Math.min(p.high, p.max_score) - Math.max(0, p.low), 1)) }} />
+        <div className="absolute -inset-y-1 w-0.5 rounded bg-ink" style={{ left: pct(Math.min(Math.max(0, p.median), p.max_score)) }} />
       </div>
       <div className="relative mt-1 h-5 text-xs tabular-nums text-muted" aria-hidden="true">
         {ticks.map((v, i) => (
@@ -227,12 +254,12 @@ function MarksLost({ m, t, insights }: { m: StudentMetrics; t: Labels; insights:
         <p>{t.lostNone}</p>
       ) : (
         <ul className="space-y-3">
-          {lost.map((c) => (
-            <li key={c.unit_id}>
+          {lost.map((c, idx) => (
+            <li key={c.unit_id} style={{ "--i": idx } as CSSProperties}>
               <p className="text-[0.95rem] font-medium leading-tight">{c.chapter}</p>
               <div className="mt-1 flex items-center gap-2">
                 <div className="h-4 flex-1" aria-hidden="true">
-                  <div className="h-full rounded-r bg-viz-wrong" style={{ width: `${(100 * c.marks_lost) / max}%`, minWidth: "4px" }} />
+                  <div className="grow-x h-full rounded-r bg-viz-wrong" style={{ width: `${(100 * c.marks_lost) / max}%`, minWidth: "4px" }} />
                 </div>
                 <span className="w-20 shrink-0 text-right text-sm font-semibold tabular-nums">{fmt(t.lostValue, { lost: c.marks_lost })}</span>
               </div>
@@ -250,7 +277,9 @@ function MarksLost({ m, t, insights }: { m: StudentMetrics; t: Labels; insights:
 function CompareChapters({ insights, t }: { insights: StudentInsights; t: Labels }) {
   return (
     <details className="group mt-3">
-      <summary className="min-h-11 cursor-pointer py-2 text-[0.95rem] font-semibold text-brand">{t.compareTitle}</summary>
+      <summary className="min-h-11 cursor-pointer py-2 text-[0.95rem] font-semibold text-brand">
+        {t.compareTitle}
+      </summary>
       <p className="mb-2 text-sm text-muted">{t.compareNote}</p>
       <ul className="space-y-3">
         {insights.chapters.map((c) => (
@@ -265,7 +294,7 @@ function CompareChapters({ insights, t }: { insights: StudentInsights; t: Labels
               <div key={row.who} className="mt-1 flex items-center gap-2" aria-hidden="true">
                 <span className="w-14 shrink-0 text-xs text-muted">{row.who}</span>
                 <div className="h-2.5 flex-1 rounded-r bg-viz-grid/60">
-                  <div className={`h-full rounded-r ${row.fill}`} style={{ width: `${row.value}%`, minWidth: row.value ? "4px" : 0 }} />
+                  <div className={`grow-x h-full rounded-r ${row.fill}`} style={{ width: `${row.value}%`, minWidth: row.value ? "4px" : 0 }} />
                 </div>
                 <span className="w-10 shrink-0 text-right text-xs font-semibold tabular-nums">{row.value}%</span>
               </div>
@@ -352,8 +381,8 @@ function TimeChart({ m, t }: { m: StudentMetrics; t: Labels }) {
               </span>
               {r.rapid_guess && <span className="mb-1 h-2 w-2 rounded-full bg-ink ring-2 ring-white" />}
               <span
-                className={`w-full max-w-6 rounded-t ${OUTCOME_FILL[r.outcome]}`}
-                style={{ height: Math.max(3, (PLOT_PX * r.time_s) / max) }}
+                className={`grow-y w-full max-w-6 rounded-t ${OUTCOME_FILL[r.outcome]}`}
+                style={{ height: Math.max(3, (PLOT_PX * r.time_s) / max), "--i": r.position } as CSSProperties}
               />
             </li>
           );
@@ -387,8 +416,12 @@ function Review({ paper, results, insights, t }: { paper: StudentPaper; results:
   const byId = new Map(paper.questions.map((q) => [q.question_id, q]));
   const classText = new Map((insights?.questions ?? []).map((q) => [q.position, q.text]));
   return (
-    <Section id="review" title={t.reviewTitle}>
-      <ol className="space-y-6">
+    <details className="group" aria-labelledby="review-title">
+      <summary className="flex min-h-12 cursor-pointer items-center justify-between text-lg font-bold">
+        <span id="review-title">{t.reviewTitle}</span>
+        <span className="text-sm font-semibold text-brand group-open:hidden">{t.show}</span>
+      </summary>
+      <ol className="mt-4 space-y-8">
         {results.map((r) => {
           const q = byId.get(r.question_id);
           return (
@@ -456,6 +489,6 @@ function Review({ paper, results, insights, t }: { paper: StudentPaper; results:
           );
         })}
       </ol>
-    </Section>
+    </details>
   );
 }

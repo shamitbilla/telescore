@@ -161,7 +161,7 @@ export function Teacher() {
 
 function RecentPapers({ papers }: { papers: RecentPaper[] }) {
   return (
-    <section aria-labelledby="recent-title" className="mt-6 rounded-2xl border border-line bg-white p-4">
+    <section aria-labelledby="recent-title" className="mt-8 rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-200">
       <h2 id="recent-title" className="text-lg font-semibold">
         Recent papers
       </h2>

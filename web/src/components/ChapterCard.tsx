@@ -55,7 +55,7 @@ export function ChapterCard({
 
   return (
     <article
-      className={`rounded-2xl border-2 bg-white p-4 transition-colors ${taught ? "border-brand" : "border-line"}`}
+      className={`rise rounded-2xl bg-white p-5 shadow-sm transition duration-150 hover:shadow-md ${taught ? "ring-2 ring-brand" : "ring-1 ring-slate-200"}`}
       aria-labelledby={`${checkId}-name`}
     >
       <div className="flex items-start gap-3">
@@ -101,7 +101,7 @@ export function ChapterCard({
           </button>
         </div>
         {open && (
-          <ul id={detailsId} className="space-y-3 border-t border-line pt-3">
+          <ul id={detailsId} className="space-y-3 pt-1">
             {chapter.topics.map((t) => (
               <li key={t.name}>
                 <div className="flex items-baseline justify-between gap-3">

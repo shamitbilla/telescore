@@ -80,3 +80,95 @@ body {
 .sheet-up {
   animation: sheet-up 280ms cubic-bezier(0.2, 0.7, 0.2, 1);
 }
+
+/* Motion: small, CSS only, each under 400 ms. prefers-reduced-motion (above) switches all of it off.
+   --i is a per-element index that staggers the start. */
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes grow-x {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: none;
+  }
+}
+@keyframes grow-y {
+  from {
+    transform: scaleY(0);
+  }
+  to {
+    transform: none;
+  }
+}
+@keyframes slide-in {
+  from {
+    opacity: 0;
+    transform: translateX(-14px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.rise {
+  animation: rise 340ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  animation-delay: calc(var(--i, 0) * 60ms);
+}
+.fade-in {
+  animation: fade-in 300ms ease-out both;
+  animation-delay: calc(var(--i, 0) * 25ms);
+}
+.grow-x {
+  transform-origin: left center;
+  animation: grow-x 380ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  animation-delay: calc(var(--i, 0) * 50ms);
+}
+.grow-y {
+  transform-origin: center bottom;
+  animation: grow-y 380ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  animation-delay: calc(var(--i, 0) * 40ms);
+}
+.slide-in {
+  animation: slide-in 380ms cubic-bezier(0.2, 0.7, 0.2, 1) 120ms both;
+}
+
+/* A number that counts up once. The real number is in --target (and in a screen-reader-only span);
+   where @property is not supported the final number simply shows. */
+@property --n {
+  syntax: "<integer>";
+  inherits: false;
+  initial-value: 0;
+}
+@keyframes count-up {
+  from {
+    --n: 0;
+  }
+  to {
+    --n: var(--target);
+  }
+}
+.count-up {
+  --n: var(--target);
+  counter-reset: n var(--n);
+  animation: count-up 400ms ease-out;
+}
+.count-up::after {
+  content: counter(n);
+}
