@@ -5,7 +5,8 @@
 - gemini_rewrite(): Gemini rewrites that draft to read more naturally. It sees only named facts
   with their meanings and the rule-based draft, and must write every number as a {placeholder}.
   Code rejects any digit, unknown placeholder, field name, generic advice, vague action
-  or word repeated after filling (engine.report_text), regenerates once with the reasons, and otherwise keeps the rule-based
+  , word repeated after filling (engine.report_text) or text over the length limits (30 words for the
+  headline, 35 for an action), regenerates once with the reasons, and otherwise keeps the rule-based
   report. Code fills in the values.
 
 Languages: the rule-based report exists in English and Marathi (engine.report_translations).
@@ -28,7 +29,7 @@ from telescore.core.models import Language, ReportContent, ReportPath
 from telescore.engine.analyzer import ClassMetrics, StudentMetrics
 from telescore.engine.report_facts import Facts, FactKind, class_facts, student_facts
 from telescore.engine.report_rules import class_draft, student_draft
-from telescore.engine.report_text import fill, filled_problems, problems
+from telescore.engine.report_text import fill, filled_problems, problems, word_count
 
 logger = logging.getLogger(__name__)
 
@@ -69,6 +70,17 @@ class RuleCopyError(ValueError):
     """The rule-based copy failed its own checks: a bug in engine.report_rules."""
 
 
+def length_problems(draft: ReportContent) -> list[str]:
+    """Gemini's draft must keep to the length limits (a placeholder counts as one word). Rule copy is exempt."""
+    found = []
+    if word_count(draft.headline) > HEADLINE_MAX_WORDS:
+        found.append(f"the headline is longer than {HEADLINE_MAX_WORDS} words")
+    for i, action in enumerate(draft.actions, 1):
+        if word_count(action) > ACTION_MAX_WORDS:
+            found.append(f"action {i} is longer than {ACTION_MAX_WORDS} words")
+    return found
+
+
 def _checked(draft: ReportContent, facts: Facts, path: ReportPath) -> WrittenReport:
     """Fill a draft that must already pass every check."""
     issues = problems(draft, facts)
@@ -96,28 +108,70 @@ def rule_based_class_report(metrics: ClassMetrics, lang: Language = Language.EN)
 # --------------------------------------------------------------------------- Gemini rewrite
 
 STUDENT_AUDIENCE = (
-    "a JEE Main Physics student (about 17) and their parent. Speak to the student as \"you\". "
-    "The student is anonymous: never invent or use a name."
+    "one JEE Main Physics student, about 17 years old, who will read it with a parent. Speak to the student "
+    "as \"you\". The student is anonymous: never use or invent a name."
 )
 CLASS_AUDIENCE = (
-    "a JEE Main Physics teacher about one class test. Students are anonymous and appear only through "
-    "placeholders such as {guessers}; never invent names."
+    "a JEE Main Physics teacher, about one class test. Speak to the teacher as \"you\". Students are anonymous "
+    "and appear only through placeholders such as {guessers}: never use or invent names."
 )
 
-SYSTEM = """You improve the wording of a short test report for {audience}
+HEADLINE_MAX_WORDS = 30
+ACTION_MAX_WORDS = 35
 
-You get FACTS (each with a name and its meaning) and a DRAFT written by a program. Rewrite the draft
-so it reads warmly and naturally: direct, kind, plain English, short sentences, no jargon.
+SYSTEM = """ROLE
+You are an experienced JEE Physics teacher. You are rewriting a short test report for {audience}
+Your voice is warm, direct and honest. You say what happened, you say what to do about it, and you stop.
 
-Hard rules (a program checks every one and rejects the report otherwise):
-- Never write a digit. Every number must be a placeholder in curly braces, e.g. "You scored {{score}} out of {{max_score}}."
-  Placeholder names must be fact names exactly. Chapter and topic names may be written out or used as placeholders.
-- Do not use fact names as words; always put them in braces.
-- Exactly 3 actions, in the same order as the draft and about the same thing as each draft action
-  (they are ranked by how many marks they win back).
-- Every action must name a specific chapter, topic, question or behaviour from the facts.
-- No generic advice such as "practice more", "keep improving", "study harder", "work hard", "stay focused".
-- Do not add claims that are not in the facts.
+AUDIENCE AND STYLE
+- Short sentences. Plain English. No jargon, no exclamation marks, no flattery, no emojis.
+- Write so a 17-year-old and a parent both understand it on the first read.
+
+WHAT YOU GET
+FACTS: each has a name, a meaning and a kind. DRAFT: a report a program wrote from those facts.
+Rewrite the DRAFT so it reads naturally. Keep its meaning and its priority order.
+
+RULES (a program checks every one and rejects the report otherwise)
+1. Numbers: never write a digit. Every number is a placeholder in curly braces, for example
+   "{{score}} out of {{max_score}}". Use fact names exactly. Never write a fact name outside braces.
+   Chapter and topic names may be written out or used as placeholders.
+2. Use each fact at most once in the whole report.
+3. Never invent a cause, a chapter, a topic or a behaviour that is not in the facts. Do not guess why
+   something happened.
+4. No repeated words. Some placeholders already contain a word: {{submissions_label}} is "3 students",
+   so never write "{{submissions_label}} students".
+5. No generic advice ("practice more", "study harder", "keep improving", "stay focused").
+6. Every action names a chapter, a topic, a question or a behaviour from the facts, and says what to do.
+7. Keep the draft's priority order. Write exactly 3 actions, in the draft's order, each about the same
+   thing as the draft action in the same place.
+8. Length: the headline is at most {headline_words} words and each action at most {action_words} words.
+   A placeholder counts as one word.
+
+GOOD REWRITES
+Draft headline: "You scored {{score}} out of {{max_score}}: {{correct}} right, {{wrong}} wrong and {{skipped}} skipped. {{top_chapter}} is the place to start."
+Good: "You scored {{score}} out of {{max_score}}. Most of the marks you lost were in {{top_chapter}}, so start there."
+Why it works: same facts and meaning, shorter, no flattery, each fact used once.
+
+Draft action: "Go back to {{action_1_topic}} in {{action_1_chapter}}. {{action_1_questions}} were on it and cost {{action_1_marks}} marks. Redo them without the solution, then try a few more on the same idea."
+Good: "Spend one evening on {{action_1_topic}} in {{action_1_chapter}}. {{action_1_questions}} cost you {{action_1_marks}} marks: redo them without the solution, then try similar ones."
+Why it works: names the topic and the chapter, says exactly what to do, keeps the numbers as placeholders.
+
+BAD REWRITE (never do this)
+"Great job! Practice more and keep improving. You lost {{marks_lost}} of max_score marks, and 3 {{submissions_label}} students need help."
+Why it is bad: flattery and an exclamation mark; generic advice ("practice more", "keep improving");
+"max_score" written outside braces; the digit 3; "{{submissions_label}} students" repeats a word;
+no chapter, topic, question or behaviour is named.
+
+SELF-CHECK (do this silently before you answer; fix anything that fails)
+[ ] No digit anywhere, and every number is a placeholder that exists in FACTS.
+[ ] No fact name written outside braces.
+[ ] Each fact appears at most once.
+[ ] Nothing in my text is missing from the facts: no invented cause, chapter, topic or behaviour.
+[ ] No repeated word, including after a placeholder is filled in.
+[ ] No exclamation mark, no flattery, no generic advice.
+[ ] Exactly 3 actions, in the draft's order; each names a chapter, topic, question or behaviour.
+[ ] Headline at most {headline_words} words; each action at most {action_words} words.
+
 Return JSON: {{"headline": "...", "actions": ["...", "...", "..."]}}."""
 
 
@@ -146,7 +200,7 @@ def gemini_rewrite(
     if gemini is None:
         logger.info("%s report: no Gemini client; keeping rule-based report", label)
         return None
-    system = SYSTEM.format(audience=audience)
+    system = SYSTEM.format(audience=audience, headline_words=HEADLINE_MAX_WORDS, action_words=ACTION_MAX_WORDS)
     rejected: list[str] | None = None
     for attempt in range(1, MAX_GEMINI_DRAFTS + 1):
         try:
@@ -164,7 +218,7 @@ def gemini_rewrite(
             logger.warning("%s report: rewrite %d unusable (%s)", label, attempt, exc)
             rejected = ["the reply was not valid JSON with a headline and exactly 3 actions"]
             continue
-        rejected = problems(draft, rules.facts)
+        rejected = problems(draft, rules.facts) + length_problems(draft)
         content = fill(draft, rules.facts) if not rejected else None
         if content is not None:
             rejected = filled_problems(content)

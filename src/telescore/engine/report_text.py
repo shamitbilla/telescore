@@ -4,6 +4,7 @@ A draft (from the rules or from Gemini) passes only if:
 - it writes no digits of its own: every number is a {placeholder};
 - every placeholder is a known fact, and braces are balanced;
 - it shows no internal field names (snake_case words outside braces);
+- it has no exclamation marks;
 - it gives no generic advice ("practice more", "study harder", ...);
 - every action is specific: it names a chapter, topic, question, behaviour or student, either
   through a placeholder of that kind or by writing a chapter/topic name from the facts.
@@ -75,6 +76,8 @@ def problems(content: ReportContent, facts: Facts) -> list[str]:
         names = FIELD_NAME.findall(bare)
         if names:
             found.append(f"{label} shows field names as words: {', '.join(names)}")
+        if "!" in bare:
+            found.append(f"{label} uses an exclamation mark")
         generic = GENERIC_ADVICE.search(bare)
         if generic:
             found.append(f'{label} gives generic advice ("{generic.group(0)}")')
@@ -82,6 +85,11 @@ def problems(content: ReportContent, facts: Facts) -> list[str]:
         if not is_specific(action, facts):
             found.append(f"action {i} does not name a chapter, topic, question or behaviour from the facts")
     return found
+
+
+def word_count(text: str) -> int:
+    """Words in a draft text; a {placeholder} counts as one word."""
+    return len(text.split())
 
 
 def format_value(value: str | int | float) -> str:

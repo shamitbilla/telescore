@@ -325,3 +325,86 @@ def test_filled_problems() -> None:
     assert filled_problems(ok) == []
     bad = ok.model_copy(update={"actions": ["Talk to the the class.", "a", "b"]})
     assert filled_problems(bad) == ['action 1 repeats a word after filling ("the the"); the placeholder already contains it']
+
+
+# --------------------------------------------------------------------------- Phase 5: prompt and past mistakes
+
+
+def _class_rules():  # type: ignore[no-untyped-def]
+    m = class_for([[("c", 60)] * 5, [("c", 60)] + [("w", 2)] * 4, [("c", 90)] * 3 + [("w", 10)] * 2])
+    return rule_based_class_report(m)
+
+
+def test_system_prompt_has_role_rules_limits_examples_and_self_check() -> None:
+    from telescore.engine.report_writer import CLASS_AUDIENCE, STUDENT_AUDIENCE
+
+    rules = rule_based_student_report(metrics_for(Situation.MIXED))
+    gemini = FakeGemini()
+    gemini_rewrite(gemini, rules, STUDENT_AUDIENCE, "t")
+    system = gemini.calls[0][1]
+    assert system is not None
+    for needle in (
+        "experienced JEE Physics teacher", "17-year-old", "No exclamation marks", "at most once",
+        "at most 30 words", "at most 35 words", "GOOD REWRITES", "BAD REWRITE", "SELF-CHECK",
+    ):  # fmt: skip
+        assert needle.lower() in system.lower(), needle
+    assert system.count("Good:") == 2  # two good examples, one bad
+    assert "{guessers}" in CLASS_AUDIENCE and "{{" not in CLASS_AUDIENCE
+    assert "{audience}" not in system and "{headline_words}" not in system  # fully formatted
+
+
+def test_prompt_example_placeholders_are_real_fact_names() -> None:
+    """The examples must not teach Gemini placeholders that the facts never have."""
+    from telescore.engine.report_writer import ACTION_MAX_WORDS, HEADLINE_MAX_WORDS, SYSTEM
+
+    system = SYSTEM.format(audience="x", headline_words=HEADLINE_MAX_WORDS, action_words=ACTION_MAX_WORDS)
+    known = set(student_facts(metrics_for(Situation.MIXED))) | {"guessers", "submissions_label", "marks_lost"}
+    known |= {f"action_1_{x}" for x in ("topic", "chapter", "questions", "marks")}
+    assert set(placeholders(system)) <= known | {"headline", "actions"}
+
+
+def test_past_mistake_students_students_is_rejected() -> None:
+    rules = _class_rules()
+    bad = rules.draft.model_copy(update={"headline": "{submissions_label} students took the test."})
+    gemini = FakeGemini(bad, bad)
+    assert gemini_rewrite(gemini, rules, "a teacher", "t") is None  # rejected twice: the rules stay
+
+
+def test_past_mistake_field_name_written_as_words_is_rejected() -> None:
+    f = student_facts(metrics_for(Situation.MIXED))
+    bad = ReportContent(headline="You got {score} out of max_score.", actions=["Revisit {top_chapter}."] * 3)
+    assert any("max_score" in p and "field names" in p for p in problems(bad, f))
+
+
+def test_past_mistake_generic_advice_is_rejected() -> None:
+    f = student_facts(metrics_for(Situation.MIXED))
+    bad = ReportContent(headline="{score} points.", actions=["Study harder for {top_chapter}.", "Keep improving.", "Revisit {top_chapter}."])
+    found = problems(bad, f)
+    assert sum("generic advice" in p for p in found) == 2
+
+
+def test_exclamation_marks_are_rejected() -> None:
+    f = student_facts(metrics_for(Situation.MIXED))
+    bad = ReportContent(headline="Great work!", actions=["Revisit {top_chapter}."] * 3)
+    assert any("exclamation" in p for p in problems(bad, f))
+    assert problems(rule_based_student_report(metrics_for(Situation.MIXED)).draft, f) == []
+
+
+def test_length_limits_regenerate_then_keep_rules() -> None:
+    rules = rule_based_student_report(metrics_for(Situation.MIXED))
+    long_headline = " ".join(["word"] * 31) + " {score}"
+    long_action = " ".join(["Revisit {top_chapter} now"] * 12)
+    for field, text in (("headline", long_headline), ("actions", [long_action] * 3)):
+        draft = rules.draft.model_copy(update={field: text})
+        gemini = FakeGemini(draft, rules.draft)
+        written = gemini_rewrite(gemini, rules, "a student", "t")
+        assert written is not None and written.path is ReportPath.GEMINI_RETRY
+        assert "longer than" in gemini.calls[1][0]
+
+
+def test_exactly_at_the_limit_passes() -> None:
+    from telescore.engine.report_writer import length_problems
+
+    ok = ReportContent(headline=" ".join(["w"] * 30), actions=[" ".join(["w"] * 35)] * 3)
+    assert length_problems(ok) == []
+    assert len(length_problems(ok.model_copy(update={"headline": " ".join(["w"] * 31)}))) == 1
