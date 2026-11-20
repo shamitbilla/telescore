@@ -1,0 +1,10 @@
+# Local-only Claude Code context
+CLAUDE.md
+
+# Secrets and config (commit .env.example only)
+.env
+
+# Python
+.venv/
+__pycache__/
+*.pyc

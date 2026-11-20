@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "skills": {
+    "alloydb-basics": {
+      "source": "google/skills",
+      "sourceType": "github",
+      "skillPath": "skills/cloud/alloydb-basics/SKILL.md",
+      "computedHash": "b96d800fbf8a5d9c5321a089c5fcb5bbaad460a92aab6a5714847674e7c9ebdb"
+    },
+    "cloud-run-basics": {
+      "source": "google/skills",
+      "sourceType": "github",
+      "skillPath": "skills/cloud/cloud-run-basics/SKILL.md",
+      "computedHash": "0c1323791e24cc34e977e7b4f41b016863c0faec9dc855a590db402dfb3ab7c5"
+    },
+    "gemini-api": {
+      "source": "google/skills",
+      "sourceType": "github",
+      "skillPath": "skills/cloud/gemini-api/SKILL.md",
+      "computedHash": "5aa08d1d0073d3cc1c6a6a55f6d58811d0bb5d561823dd0d83b67680a89ed8d9"
+    }
+  }
+}
