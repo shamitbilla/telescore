@@ -1,26 +1,27 @@
 """HTTP routes under /api. Each handler validates input, calls the engine, and returns its result."""
 
 import logging
-from typing import Annotated, Literal
+from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, Request, status
+from fastapi import APIRouter, Depends, Request, status
 from fastapi.responses import Response as HttpResponse
 from pydantic import BaseModel, Field
 
-from telescore.core.errors import NotFoundError
-from telescore.core.models import Paper, QuestionType, Report, ReportContent, ReportLanguage, ReportPath
+from telescore.core.errors import ConflictError, NotFoundError
+from telescore.core.models import Paper, QuestionType, Report, ReportContent, ReportPath, UpgradeStatus
 from telescore.engine.analyzer import ClassMetrics, StudentMetrics
-from telescore.engine.report_service import (
-    build_class_report,
-    build_marathi_report,
-    build_student_report,
-    cached_class_report,
-    cached_student_report,
-    class_metrics,
-    submitted_attempt_paper,
-)
 from telescore.engine.blueprint_view import BlueprintView
 from telescore.engine.paper_maker import DEFAULT_CLASS_ID, DEFAULT_QUESTION_COUNT, MAX_QUESTION_COUNT, make_paper
+from telescore.engine.report_service import (
+    class_metrics,
+    create_student_report,
+    mark_upgrade_failed,
+    refresh_class_rules,
+    submitted_attempt_paper,
+    upgrade_class_report,
+    upgrade_is_lost,
+    upgrade_student_report,
+)
 from telescore.engine.test_runner import (
     NICKNAME_MAX_LENGTH,
     ResponseInput,
@@ -31,13 +32,12 @@ from telescore.engine.test_runner import (
     student_paper,
     submit_attempt,
 )
-from telescore.api.jobs import PENDING
 from telescore.api.state import AppState
 
 logger = logging.getLogger(__name__)
 
 DIAGRAM_CACHE_SECONDS = 86400
-REPORT_WAIT_SECONDS = 15.0  # how long one poll waits for a report job before answering "pending"
+UPGRADE_WAIT_SECONDS = 2.5  # a poll waits this long for a running rewrite (keeps Cloud Run CPU allocated)
 
 router = APIRouter(prefix="/api")
 
@@ -117,16 +117,14 @@ class ResponsesSaved(BaseModel):
 
 
 class StudentReportResponse(BaseModel):
-    """A student's report. While it is being written, status is "pending" and the rest is empty."""
+    """A student's report. Ready the moment the attempt is submitted (rule-based); while
+    `upgrade` is "pending", poll again: Gemini's rewrite replaces `report` when it passes the checks."""
 
-    status: Literal["pending", "ready"]
     attempt_id: str
-    lang: ReportLanguage = Field(description="Language of `report` (English if Marathi is not available)")
-    requested_lang: ReportLanguage
-    notice: str | None = Field(default=None, description="e.g. why Marathi is not shown")
-    path: ReportPath | None = None
-    metrics: StudentMetrics | None = None
-    report: ReportContent | None = None
+    path: ReportPath = Field(description="rules, gemini or gemini_retry")
+    upgrade: UpgradeStatus
+    metrics: StudentMetrics
+    report: ReportContent
 
 
 class SubmissionSummary(BaseModel):
@@ -139,25 +137,25 @@ class SubmissionSummary(BaseModel):
 
 
 class ClassReportResponse(BaseModel):
-    """The class report and the metrics its numbers were checked against."""
+    """The class report and the metrics its text was built from."""
 
     paper_id: str
     path: ReportPath
+    upgrade: UpgradeStatus
     submissions: int = Field(description="Submissions the report is based on")
     report: ReportContent
     metrics: ClassMetrics
 
 
 class PaperResults(BaseModel):
-    """Live results for one paper: submissions so far, class metrics, and the class report if written."""
+    """Live results for one paper: submissions so far, class metrics, and the class report."""
 
     paper_id: str
     submissions: int
     in_progress: int
     students: list[SubmissionSummary]
     metrics: ClassMetrics
-    class_report: ClassReportResponse | None
-    class_report_is_current: bool = Field(description="False if new submissions arrived after it was written")
+    class_report: ClassReportResponse | None = Field(description="Covers every submission; None until one arrives")
 
 
 # --------------------------------------------------------------------------- routes
@@ -231,63 +229,43 @@ def put_responses(attempt_id: str, body: ResponsesRequest, state: State) -> Resp
 
 @router.post("/attempts/{attempt_id}/submit")
 def submit(attempt_id: str, state: State) -> SubmitResult:
-    """Lock the attempt and start writing its report in the background. Submitting twice returns the same result."""
+    """Lock the attempt and write its rule-based report at once; Gemini's rewrite and the class
+    report then run in the background. Submitting twice returns the same result."""
     result = submit_attempt(state.store, attempt_id)
-    state.jobs.start(_student_job(attempt_id), lambda: build_student_report(state.reports, attempt_id))
+    create_student_report(state.reports, attempt_id)
+    _start_student_upgrade(state, attempt_id)
+    _start_class_upgrade(state, result.attempt.paper_id)
     return result
 
 
-def _student_job(attempt_id: str, lang: ReportLanguage = ReportLanguage.EN) -> str:
-    """Job key for a student's report in one language."""
-    return f"student:{attempt_id}:{lang.value}"
+def _start_student_upgrade(state: AppState, attempt_id: str) -> None:
+    """Start (or join) the background Gemini rewrite of a student report."""
+    state.jobs.start(f"student:{attempt_id}", lambda: upgrade_student_report(state.reports, attempt_id))
+
+
+def _start_class_upgrade(state: AppState, paper_id: str) -> None:
+    """Start (or join) the background refresh and rewrite of a class report."""
+    state.jobs.start(f"class:{paper_id}", lambda: upgrade_class_report(state.reports, paper_id))
 
 
 @router.get("/attempts/{attempt_id}/report")
-def get_student_report(
-    attempt_id: str,
-    state: State,
-    lang: Annotated[ReportLanguage, Query(description="en or mr")] = ReportLanguage.EN,
-) -> StudentReportResponse:
-    """The student's report. "pending" while it is being written; poll again until "ready".
-
-    English is written right after submit. Marathi is translated the first time it is asked for.
-    """
+def get_student_report(attempt_id: str, state: State) -> StudentReportResponse:
+    """The student's report: rule-based at once, replaced by Gemini's rewrite when it is ready."""
     submitted_attempt_paper(state.store, attempt_id)  # 404 / 409 before any work
-    pending = StudentReportResponse(status="pending", attempt_id=attempt_id, lang=lang, requested_lang=lang)
-
-    english = cached_student_report(state.store, attempt_id, ReportLanguage.EN)
-    if english is None:
-        result = state.jobs.wait(
-            _student_job(attempt_id), lambda: build_student_report(state.reports, attempt_id), REPORT_WAIT_SECONDS
+    report = create_student_report(state.reports, attempt_id)
+    if upgrade_is_lost(report):
+        report = mark_upgrade_failed(state.store, report)
+    if report.upgrade is UpgradeStatus.PENDING:
+        state.jobs.wait(
+            f"student:{attempt_id}", lambda: upgrade_student_report(state.reports, attempt_id), UPGRADE_WAIT_SECONDS
         )
-        if result is PENDING:
-            return pending
-        english = result
-    chosen, notice = english, None
-    if lang is ReportLanguage.MR:
-        marathi = cached_student_report(state.store, attempt_id, ReportLanguage.MR)
-        if marathi is None:
-            result = state.jobs.wait(
-                _student_job(attempt_id, ReportLanguage.MR),
-                lambda: build_marathi_report(state.reports, attempt_id),
-                REPORT_WAIT_SECONDS,
-            )
-            if result is PENDING:
-                return pending
-            marathi = result
-        if marathi is None:
-            notice = "Marathi is not available right now, so the report is shown in English. Try again later."
-        else:
-            chosen = marathi
+        report = create_student_report(state.reports, attempt_id)
     return StudentReportResponse(
-        status="ready",
         attempt_id=attempt_id,
-        lang=chosen.lang,
-        requested_lang=lang,
-        notice=notice,
-        path=chosen.path,
-        metrics=StudentMetrics.model_validate(chosen.metrics),
-        report=chosen.content,
+        path=report.path,
+        upgrade=report.upgrade,
+        metrics=StudentMetrics.model_validate(report.metrics),
+        report=report.content,
     )
 
 
@@ -296,17 +274,30 @@ def _class_report_response(report: Report) -> ClassReportResponse:
     return ClassReportResponse(
         paper_id=report.subject_id,
         path=report.path,
+        upgrade=report.upgrade,
         submissions=len(report.based_on),
         report=report.content,
         metrics=ClassMetrics.model_validate(report.metrics),
     )
 
 
+def _current_class_report(
+    state: AppState, paper_id: str, live: tuple[ClassMetrics, list[str]] | None = None
+) -> Report | None:
+    """The class report covering every submission (rule-based if Gemini has not finished)."""
+    report = refresh_class_rules(state.reports, paper_id, live)
+    if report is not None and upgrade_is_lost(report):
+        report = mark_upgrade_failed(state.store, report)
+    if report is not None and report.upgrade is UpgradeStatus.PENDING:
+        _start_class_upgrade(state, paper_id)
+    return report
+
+
 @router.get("/papers/{paper_id}/results")
 def get_paper_results(paper_id: str, state: State) -> PaperResults:
-    """Submissions so far and live class metrics (the teacher's panel polls this)."""
+    """Submissions so far, live class metrics and the class report (the teacher's panel polls this)."""
     metrics, in_progress, based_on = class_metrics(state.reports, paper_id)
-    cached = cached_class_report(state.store, paper_id)
+    report = _current_class_report(state, paper_id, (metrics, based_on))
     return PaperResults(
         paper_id=paper_id,
         submissions=metrics.submissions,
@@ -316,15 +307,17 @@ def get_paper_results(paper_id: str, state: State) -> PaperResults:
             for s in metrics.students
         ],
         metrics=metrics,
-        class_report=_class_report_response(cached) if cached else None,
-        class_report_is_current=cached is not None and cached.based_on == based_on,
+        class_report=_class_report_response(report) if report else None,
     )
 
 
 @router.post("/papers/{paper_id}/report")
 def post_class_report(paper_id: str, state: State) -> ClassReportResponse:
-    """Write the class report, or return the cached one if no new submissions arrived. 409 if none yet."""
-    return _class_report_response(build_class_report(state.reports, paper_id))
+    """The class report covering every submission, written now if needed. 409 if nobody has submitted."""
+    report = _current_class_report(state, paper_id)
+    if report is None:
+        raise ConflictError("no submissions yet; the class report needs at least one")
+    return _class_report_response(report)
 
 
 @router.get("/diagrams/{question_id}", response_class=HttpResponse)

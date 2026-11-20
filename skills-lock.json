@@ -13,6 +13,12 @@
       "skillPath": "skills/cloud/cloud-run-basics/SKILL.md",
       "computedHash": "0c1323791e24cc34e977e7b4f41b016863c0faec9dc855a590db402dfb3ab7c5"
     },
+    "frontend-design": {
+      "source": "anthropics/skills",
+      "sourceType": "github",
+      "skillPath": "skills/frontend-design/SKILL.md",
+      "computedHash": "89496d5dd00f4810205f351759594fc2742bf8eea85a2f2b2d1de59f4bd91576"
+    },
     "gemini-api": {
       "source": "google/skills",
       "sourceType": "github",

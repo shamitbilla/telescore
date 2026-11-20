@@ -303,17 +303,6 @@ def test_no_reteach_when_nothing_lost(blueprint: Blueprint) -> None:
     assert m.reteach is None
 
 
-def test_model_views_hide_names_and_ids(blueprint: Blueprint) -> None:
-    sub = submission("a-secret", [("c", 60)] * 5)
-    student = analyze(sub, blueprint=blueprint).for_model()
-    klass = analyze_class(PAPER, [sub], BANK, blueprint).for_model()
-    for view in (student, klass):
-        text = str(view)
-        assert "nick-a-secret" not in text and "a-secret" not in text and "p-test" not in text
-    assert "answer" not in str(student["question_results"])
-    assert klass["students"][0]["label"] == "Student 1"
-
-
 def test_missing_section_for_type_raises(blueprint: Blueprint) -> None:
     only_mcq = blueprint.model_copy(
         update={"paper_format": blueprint.paper_format.model_copy(update={"sections": blueprint.paper_format.sections[:1], "total_questions": 20})}

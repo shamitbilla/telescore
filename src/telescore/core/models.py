@@ -322,19 +322,14 @@ class Response(StrictModel):
     updated_at: datetime = Field(default_factory=utc_now)
 
 
-class ChapterLine(BaseModel):
-    """One line about one chapter in a written report."""
-
-    name: str = Field(min_length=1, description="Chapter name")
-    line: str = Field(min_length=1, description="One kind, specific sentence about this chapter")
-
-
 class ReportContent(BaseModel):
-    """What the Report Writer produces (and what Gemini must return). Not strict: it is a model schema."""
+    """A written report: a headline and exactly 3 actions. Also the schema Gemini must return.
 
-    headline: str = Field(min_length=1, description="One or two sentences")
-    actions: list[str] = Field(min_length=3, max_length=3, description="Exactly 3 next steps")
-    chapters: list[ChapterLine] = Field(description="One line per chapter in the metrics")
+    In a draft the text holds {placeholders} for every number; the stored report has them filled.
+    """
+
+    headline: str = Field(min_length=1, description="One or two short sentences")
+    actions: list[str] = Field(min_length=3, max_length=3, description="Exactly 3 specific next steps")
 
 
 class ReportKind(str, Enum):
@@ -344,36 +339,39 @@ class ReportKind(str, Enum):
     CLASS = "class"  # one paper's submissions; subject_id is the paper_id
 
 
-class ReportLanguage(str, Enum):
-    """Report languages. Marathi is a translation of the checked English report."""
-
-    EN = "en"
-    MR = "mr"
-
-
 class ReportPath(str, Enum):
-    """How the report text was produced (logged and stored for auditing)."""
+    """Who wrote the text that is being shown (logged and stored for auditing)."""
 
-    GEMINI = "gemini"  # first Gemini draft passed the number check
-    GEMINI_RETRY = "gemini_retry"  # first draft failed; the regenerated one passed
-    TEMPLATE = "template"  # Gemini failed twice or was unavailable; built from the metrics
-    TRANSLATED = "translated"  # Marathi translation of the English report, numbers checked
+    RULES = "rules"  # the rule-based report, written by code from the facts
+    GEMINI = "gemini"  # Gemini's rewrite passed every check first time
+    GEMINI_RETRY = "gemini_retry"  # Gemini's first rewrite was rejected; the second passed
+
+
+class UpgradeStatus(str, Enum):
+    """Progress of the background Gemini rewrite of a rule-based report."""
+
+    PENDING = "pending"  # running (or waiting to run)
+    DONE = "done"  # Gemini's version passed the checks and replaced the rule-based text
+    FAILED = "failed"  # rejected twice, timed out or unavailable: the rule-based text stays
 
 
 class Report(StrictModel):
-    """A written report, cached with the exact metrics its numbers were checked against."""
+    """A report, cached with the exact facts and metrics its text was built from."""
 
-    report_id: str = Field(description="See report_id(); one per kind, subject and language")
+    report_id: str = Field(description="See report_id(); one per kind and subject")
     kind: ReportKind
     subject_id: str
-    lang: ReportLanguage
-    content: ReportContent
+    content: ReportContent = Field(description="What is shown: placeholders filled in")
+    draft: ReportContent = Field(description="The same text with {placeholders}, as written")
+    facts: dict[str, Any] = Field(description="Placeholder name -> value used to fill the draft")
     metrics: dict[str, Any] = Field(description="The Analyzer metrics (StudentMetrics or ClassMetrics) used")
     path: ReportPath
+    upgrade: UpgradeStatus
     based_on: list[str] = Field(default_factory=list, description="Submitted attempt ids the metrics used")
     created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
 
 
-def report_id(kind: ReportKind, subject_id: str, lang: ReportLanguage) -> str:
-    """Deterministic report id, e.g. "student-a-1b2c3d4e5f60-en", so saving again overwrites."""
-    return f"{kind.value}-{subject_id}-{lang.value}"
+def report_id(kind: ReportKind, subject_id: str) -> str:
+    """Deterministic report id, e.g. "student-a-1b2c3d4e5f60", so saving again overwrites."""
+    return f"{kind.value}-{subject_id}"

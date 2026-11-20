@@ -46,6 +46,13 @@ RUSH_TAIL_SHARE = 0.40
 RUSH_TIME_RATIO = 0.5
 RUSH_ACCURACY_DROP_POINTS = 25
 
+# Many skips: at least this many, and at least this share of the paper
+MANY_SKIPS_MIN = 2
+MANY_SKIPS_SHARE = 0.30
+
+# Heaviest blueprint chapters not in the paper, suggested as next steps
+NEXT_CHAPTERS = 3
+
 # Score prediction
 SIM_PAPERS = 2000
 PRIOR_STRENGTH = 4.0  # how many pseudo-questions at the class mean each chapter estimate starts with
@@ -229,6 +236,36 @@ class PredictedRange(BaseModel):
     questions_per_paper: int
 
 
+class LossCause(str, Enum):
+    """Why marks were lost. Each lost mark is given exactly one cause, so actions never double count."""
+
+    GUESSING = "guessing"  # fast wrong answers (only when the student is flagged for guessing)
+    RUSHING = "rushing"  # marks lost in the rushed last part (only when flagged for rushing)
+    SKIPS = "skips"  # blank questions (only when there were many)
+    TOPIC = "topic"  # two or more lost questions in the same topic
+    CHAPTER = "chapter"  # the rest, per chapter
+
+
+class Recoverable(BaseModel):
+    """Marks one action would win back on this test. The report's actions are the top 3 of these."""
+
+    cause: LossCause
+    marks: int = Field(description="Marks lost to this cause on this test")
+    questions: list[int] = Field(description="Positions of the questions involved")
+    unit_id: str | None = None
+    chapter: str | None = None
+    topic: str | None = None
+    share_of_next_paper_percent: float | None = None
+
+
+class NextChapter(BaseModel):
+    """A heavy chapter of the next paper that this test did not cover."""
+
+    unit_id: str
+    chapter: str
+    share_of_next_paper_percent: float
+
+
 class StudentMetrics(BaseModel):
     """Everything the Analyzer knows about one attempt."""
 
@@ -244,8 +281,15 @@ class StudentMetrics(BaseModel):
     accuracy_percent: int = Field(description="correct / questions")
     marks_lost: int
     total_time_s: float
+    mean_time_s: float
     answer_changes: int
     questions_changed: int
+    many_skips: bool = Field(description=f"at least {MANY_SKIPS_MIN} and {int(MANY_SKIPS_SHARE * 100)}% of questions blank")
+    marks_lost_fast_wrong: int = Field(description="Marks lost on fast wrong answers (5 each)")
+    marks_lost_rushing: int = Field(description="Marks lost in the rushed last part, if flagged (else 0)")
+    marks_lost_skips: int = Field(description="Marks lost on blank questions (4 each)")
+    recoverable: list[Recoverable] = Field(description="Most marks first; each lost mark appears once")
+    next_chapters: list[NextChapter]
     chapters: list[ChapterResult] = Field(description="Most marks lost first")
     topics: list[TopicResult]
     fix_first: list[FixFirst]
@@ -254,20 +298,6 @@ class StudentMetrics(BaseModel):
     predicted: PredictedRange | None
     question_results: list[QuestionResult]
 
-    def for_model(self) -> dict[str, object]:
-        """The metrics Gemini may see: no ids, no answer strings."""
-        data = self.model_dump(
-            mode="json",
-            exclude={"attempt_id", "paper_id", "question_results"},
-        )
-        data["question_results"] = [
-            q.model_dump(
-                mode="json",
-                include={"position", "chapter", "topic", "type", "outcome", "marks_lost", "time_s", "rapid_guess"},
-            )
-            for q in self.question_results
-        ]
-        return data
 
 
 class GridCell(BaseModel):
@@ -305,6 +335,8 @@ class ClassStudent(BaseModel):
     accuracy_percent: int
     rapid_guesses: int
     rapid_guesses_wrong: int
+    marks_lost_fast_wrong: int
+    marks_lost_rushing: int
     guessing_flagged: bool
     rushing_flagged: bool
 
@@ -319,6 +351,19 @@ class Reteach(BaseModel):
     share_of_next_paper_percent: float
 
 
+class HardestQuestion(BaseModel):
+    """The question most students got wrong (ties: most marks lost, then earliest)."""
+
+    position: int
+    question_id: str
+    unit_id: str
+    chapter: str
+    topic: str
+    wrong: int
+    skipped: int
+    marks_lost_total: int
+
+
 class ClassMetrics(BaseModel):
     """Everything the Analyzer knows about one paper's submissions."""
 
@@ -327,20 +372,19 @@ class ClassMetrics(BaseModel):
     questions: int
     max_score: int
     mean_score: float
+    highest_score: int
+    lowest_score: int
     class_accuracy_percent: int
+    marks_lost_guessing_total: int = Field(description="Fast wrong answers of flagged guessers")
+    marks_lost_rushing_total: int = Field(description="Rushed last parts of flagged rushers")
+    hardest_question: HardestQuestion | None
+    next_chapters: list[NextChapter]
     chapters: list[ClassChapter] = Field(description="Highest priority first")
     students: list[ClassStudent]
     reteach: Reteach | None
     guessers: list[str] = Field(description="Labels of students flagged for rapid guessing")
     rushers: list[str] = Field(description="Labels of students flagged for rushing")
 
-    def for_model(self) -> dict[str, object]:
-        """The metrics Gemini may see: students are labels, never nicknames or ids."""
-        data = self.model_dump(mode="json", exclude={"paper_id"})
-        data["students"] = [
-            s.model_dump(mode="json", exclude={"attempt_id", "nickname"}) for s in self.students
-        ]
-        return data
 
 
 # --------------------------------------------------------------------------- rules
@@ -511,6 +555,89 @@ def fix_first(chapters: Sequence[ChapterResult], blueprint: Blueprint) -> list[F
     return sorted(items, key=lambda f: (-f.priority, -f.marks_lost, unit_order(f.unit_id)))
 
 
+def many_skips(skipped: int, questions: int) -> bool:
+    """True if blanks are a pattern worth an action of their own."""
+    return skipped >= MANY_SKIPS_MIN and skipped >= MANY_SKIPS_SHARE * questions
+
+
+def loss_cause(r: QuestionResult, guessing: bool, rush_from: int | None, skips: bool) -> LossCause | None:
+    """The single cause a lost question is counted under, or None if nothing was lost.
+
+    Order: fast wrong answer (if flagged for guessing), then the rushed last part (if flagged),
+    then blanks (if many), else the question's topic or chapter.
+    """
+    if r.marks_lost <= 0:
+        return None
+    if guessing and r.rapid_guess and r.outcome is Outcome.WRONG:
+        return LossCause.GUESSING
+    if rush_from is not None and r.position >= rush_from:
+        return LossCause.RUSHING
+    if skips and r.outcome is Outcome.SKIPPED:
+        return LossCause.SKIPS
+    return LossCause.CHAPTER
+
+
+def recoverable_marks(
+    results: Sequence[QuestionResult], guessing: bool, rushing: Rushing, skips: bool, blueprint: Blueprint
+) -> list[Recoverable]:
+    """Group every lost mark under one action, most marks first (ties: heavier chapter, syllabus order).
+
+    Within a chapter, two or more lost questions in the same topic become a topic action.
+    """
+    rush_from = len(results) - rushing.last_questions + 1 if rushing.flagged else None
+    grouped: dict[LossCause, list[QuestionResult]] = {}
+    for r in results:
+        cause = loss_cause(r, guessing, rush_from, skips)
+        if cause is not None:
+            grouped.setdefault(cause, []).append(r)
+
+    items = [
+        Recoverable(cause=cause, marks=sum(r.marks_lost for r in rs), questions=[r.position for r in rs])
+        for cause, rs in grouped.items()
+        if cause is not LossCause.CHAPTER
+    ]
+    by_unit: dict[str, list[QuestionResult]] = {}
+    for r in grouped.get(LossCause.CHAPTER, []):
+        by_unit.setdefault(r.unit_id, []).append(r)
+    for unit_id, rs in by_unit.items():
+        share = round(100 * _weight(blueprint, unit_id), 1)
+        topics: dict[str, list[QuestionResult]] = {}
+        for r in rs:
+            topics.setdefault(r.topic, []).append(r)
+        topic, in_topic = max(topics.items(), key=lambda kv: (len(kv[1]), sum(r.marks_lost for r in kv[1])))
+        groups = [(LossCause.TOPIC, in_topic), (LossCause.CHAPTER, [r for r in rs if r.topic != topic])]
+        if len(in_topic) < 2:
+            groups = [(LossCause.CHAPTER, rs)]
+        for cause, members in groups:
+            if not members:
+                continue
+            items.append(
+                Recoverable(
+                    cause=cause,
+                    marks=sum(r.marks_lost for r in members),
+                    questions=[r.position for r in members],
+                    unit_id=unit_id,
+                    chapter=members[0].chapter,
+                    topic=members[0].topic,
+                    share_of_next_paper_percent=share,
+                )
+            )
+    return sorted(
+        items,
+        key=lambda i: (-i.marks, -(i.share_of_next_paper_percent or 0), unit_order(i.unit_id) if i.unit_id else -1),
+    )
+
+
+def next_chapters(paper_units: set[str], blueprint: Blueprint, count: int = NEXT_CHAPTERS) -> list[NextChapter]:
+    """The heaviest blueprint chapters that the paper did not test."""
+    untested = [c for c in blueprint.chapters if c.unit_id not in paper_units]
+    untested.sort(key=lambda c: (-c.weight, unit_order(c.unit_id)))
+    return [
+        NextChapter(unit_id=c.unit_id, chapter=c.name, share_of_next_paper_percent=round(100 * c.weight, 1))
+        for c in untested[:count]
+    ]
+
+
 # --------------------------------------------------------------------------- prediction
 
 
@@ -633,6 +760,13 @@ def analyze_attempt(
 
     correct = sum(r.outcome is Outcome.CORRECT for r in results)
     wrong = sum(r.outcome is Outcome.WRONG for r in results)
+    skipped = n - correct - wrong
+    guessing_flagged = len(rapid) >= flag_at
+    rushing = check_rushing(results)
+    skips = many_skips(skipped, n)
+    recoverable = recoverable_marks(results, guessing_flagged, rushing, skips, blueprint)
+    lost_to = {cause: sum(i.marks for i in recoverable if i.cause is cause) for cause in LossCause}
+    total_time = round(sum(r.time_s for r in results), 1)
     return StudentMetrics(
         attempt_id=submission.attempt.attempt_id,
         paper_id=paper.paper_id,
@@ -640,14 +774,21 @@ def analyze_attempt(
         answered=correct + wrong,
         correct=correct,
         wrong=wrong,
-        skipped=n - correct - wrong,
+        skipped=skipped,
         score=sum(r.marks for r in results),
         max_score=sum(marks_for(blueprint, bank[q].type).correct for q in paper.question_ids),
         accuracy_percent=percent(correct, n),
         marks_lost=sum(r.marks_lost for r in results),
-        total_time_s=round(sum(r.time_s for r in results), 1),
+        total_time_s=total_time,
+        mean_time_s=round(total_time / n, 1) if n else 0.0,
         answer_changes=sum(r.answer_changes for r in results),
         questions_changed=sum(r.answer_changes > 0 for r in results),
+        many_skips=skips,
+        marks_lost_fast_wrong=sum(r.marks_lost for r in rapid if r.outcome is Outcome.WRONG),
+        marks_lost_rushing=lost_to[LossCause.RUSHING],
+        marks_lost_skips=sum(r.marks_lost for r in results if r.outcome is Outcome.SKIPPED),
+        recoverable=recoverable,
+        next_chapters=next_chapters({r.unit_id for r in results}, blueprint),
         chapters=chapters,
         topics=topic_results(results),
         fix_first=fix_first(chapters, blueprint),
@@ -655,13 +796,35 @@ def analyze_attempt(
             rapid_guesses=len(rapid),
             rapid_guesses_wrong=sum(r.outcome is Outcome.WRONG for r in rapid),
             flag_at=flag_at,
-            flagged=len(rapid) >= flag_at,
+            flagged=guessing_flagged,
             rule="median" if rules == {"median"} else "fixed" if rules == {"fixed"} else "mixed",
         ),
-        rushing=check_rushing(results),
+        rushing=rushing,
         predicted=predicted,
         question_results=results,
     )
+
+
+def hardest_question(metrics: Sequence[StudentMetrics]) -> HardestQuestion | None:
+    """The question most students got wrong; None if nobody got anything wrong."""
+    if not metrics:
+        return None
+    best: HardestQuestion | None = None
+    for i, first in enumerate(metrics[0].question_results):
+        per_student = [m.question_results[i] for m in metrics]
+        candidate = HardestQuestion(
+            position=first.position,
+            question_id=first.question_id,
+            unit_id=first.unit_id,
+            chapter=first.chapter,
+            topic=first.topic,
+            wrong=sum(r.outcome is Outcome.WRONG for r in per_student),
+            skipped=sum(r.outcome is Outcome.SKIPPED for r in per_student),
+            marks_lost_total=sum(r.marks_lost for r in per_student),
+        )
+        if best is None or (candidate.wrong, candidate.marks_lost_total) > (best.wrong, best.marks_lost_total):
+            best = candidate
+    return best if best is not None and best.wrong > 0 else None
 
 
 def analyze_class(
@@ -688,6 +851,8 @@ def analyze_class(
             accuracy_percent=m.accuracy_percent,
             rapid_guesses=m.guessing.rapid_guesses,
             rapid_guesses_wrong=m.guessing.rapid_guesses_wrong,
+            marks_lost_fast_wrong=m.marks_lost_fast_wrong,
+            marks_lost_rushing=m.marks_lost_rushing,
             guessing_flagged=m.guessing.flagged,
             rushing_flagged=m.rushing.flagged,
         )
@@ -735,13 +900,20 @@ def analyze_class(
     )
     total_correct = sum(m.correct for m in metrics)
     total_asked = sum(m.questions for m in metrics)
+    scores = [m.score for m in metrics]
     return ClassMetrics(
         paper_id=paper.paper_id,
         submissions=len(metrics),
         questions=len(paper.question_ids),
         max_score=sum(marks_for(blueprint, bank[q].type).correct for q in paper.question_ids),
-        mean_score=round(sum(m.score for m in metrics) / len(metrics), 1) if metrics else 0.0,
+        mean_score=round(sum(scores) / len(scores), 1) if scores else 0.0,
+        highest_score=max(scores, default=0),
+        lowest_score=min(scores, default=0),
         class_accuracy_percent=percent(total_correct, total_asked),
+        marks_lost_guessing_total=sum(s.marks_lost_fast_wrong for s in students if s.guessing_flagged),
+        marks_lost_rushing_total=sum(s.marks_lost_rushing for s in students),
+        hardest_question=hardest_question(metrics),
+        next_chapters=next_chapters({bank[q].unit_id for q in paper.question_ids}, blueprint),
         chapters=chapters,
         students=students,
         reteach=reteach,

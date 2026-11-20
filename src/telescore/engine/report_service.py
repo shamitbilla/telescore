@@ -1,18 +1,29 @@
-"""Report service: loads submissions, runs the Analyzer and the Report Writer, caches reports.
+"""Report service: loads submissions, runs the Analyzer and the Report Writer, stores reports.
 
-No HTTP and no threads here (api/jobs.py runs these in the background). Every report is
-stored with the metrics its numbers were checked against, so what the screen shows and what
-the text says always agree.
+No HTTP and no threads here (api/jobs.py runs the slow steps in the background).
 
-- Student report: built once, right after submit (English). Marathi is translated from it the
-  first time it is asked for, then cached.
-- Class report: built when the teacher asks; rebuilt only if new submissions arrived since.
+Student report
+1. create_student_report(): on submit, the rule-based report is written and stored at once
+   (upgrade = pending). The phone shows it immediately.
+2. upgrade_student_report(): in the background, Gemini rewrites it (180 s limit). If the
+   rewrite passes every check the stored report is replaced (path = gemini, upgrade = done);
+   otherwise the rule-based text stays (upgrade = failed).
+
+Class report
+- refresh_class_rules(): whenever submissions change, the rule-based class report is rewritten
+  from the new metrics (fast).
+- upgrade_class_report(): in the background after every submission, refreshes the rules and
+  then the Gemini rewrite, and repeats if more submissions arrived meanwhile. An old rewrite
+  never overwrites a report built from newer submissions.
+
+Each report is stored with the facts and metrics its text was built from.
 """
 
 import logging
 import threading
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import timedelta
 
 from telescore.core.errors import ConflictError, NotFoundError
 from telescore.core.models import (
@@ -22,15 +33,27 @@ from telescore.core.models import (
     Question,
     Report,
     ReportKind,
-    ReportLanguage,
-    ReportPath,
+    UpgradeStatus,
     report_id,
+    utc_now,
 )
-from telescore.engine.analyzer import ClassMetrics, Submission, analyze_attempt, analyze_class
-from telescore.engine.report_writer import JsonModel, translate_report, write_class_report, write_student_report
+from telescore.engine.analyzer import ClassMetrics, StudentMetrics, Submission, analyze_attempt, analyze_class
+from telescore.engine.report_facts import values
+from telescore.engine.report_writer import (
+    REWRITE_TIME_LIMIT_S,
+    JsonModel,
+    WrittenReport,
+    rewrite_class_report,
+    rewrite_student_report,
+    rule_based_class_report,
+    rule_based_student_report,
+)
 from telescore.storage.base import Store
 
 logger = logging.getLogger(__name__)
+
+STALE_UPGRADE_AFTER = timedelta(seconds=REWRITE_TIME_LIMIT_S + 60)  # a pending upgrade older than this was lost
+MAX_CLASS_ROUNDS = 5  # rounds of "new submissions arrived during the rewrite" before giving up
 
 
 class SubmissionLoader:
@@ -48,10 +71,9 @@ class SubmissionLoader:
 
     def submitted(self, paper_id: str) -> tuple[list[Submission], int]:
         """Return (submissions in submission order, attempts still in progress)."""
-        attempts = self._store.list_attempts(paper_id)
         submissions: list[Submission] = []
         in_progress = 0
-        for attempt in attempts:
+        for attempt in self._store.list_attempts(paper_id):
             if attempt.status is not AttemptStatus.SUBMITTED:
                 in_progress += 1
                 continue
@@ -68,7 +90,7 @@ class SubmissionLoader:
 
 @dataclass
 class ReportContext:
-    """What building a report needs: data, the Gemini client (None = templates only) and the loader."""
+    """What building a report needs: data, the Gemini client (None = rule-based only) and the loader."""
 
     store: Store
     bank: Mapping[str, Question]
@@ -95,63 +117,98 @@ def submitted_attempt_paper(store: Store, attempt_id: str) -> Paper:
     return _paper(store, attempt.paper_id)
 
 
-def cached_student_report(store: Store, attempt_id: str, lang: ReportLanguage) -> Report | None:
-    """The stored student report in a language, or None."""
-    return store.get_report(report_id(ReportKind.STUDENT, attempt_id, lang))
+def _report(kind: ReportKind, subject_id: str, written: WrittenReport, metrics: dict, based_on: list[str], upgrade: UpgradeStatus) -> Report:
+    """A Report record from a written report."""
+    return Report(
+        report_id=report_id(kind, subject_id),
+        kind=kind,
+        subject_id=subject_id,
+        content=written.content,
+        draft=written.draft,
+        facts=values(written.facts),
+        metrics=metrics,
+        path=written.path,
+        upgrade=upgrade,
+        based_on=based_on,
+    )
 
 
-def build_student_report(ctx: ReportContext, attempt_id: str) -> Report:
-    """Analyse one submitted attempt, write the English report, store it and return it.
+def _upgraded(report: Report, written: WrittenReport | None) -> Report:
+    """The report after a rewrite attempt: Gemini's text if it passed, else the rules with upgrade failed."""
+    if written is None:
+        return report.model_copy(update={"upgrade": UpgradeStatus.FAILED, "updated_at": utc_now()})
+    return report.model_copy(
+        update={
+            "content": written.content,
+            "draft": written.draft,
+            "path": written.path,
+            "upgrade": UpgradeStatus.DONE,
+            "updated_at": utc_now(),
+        }
+    )
 
-    If it already exists it is returned unchanged (submit and the first poll may both ask).
-    """
-    existing = cached_student_report(ctx.store, attempt_id, ReportLanguage.EN)
+
+def upgrade_is_lost(report: Report) -> bool:
+    """True if an upgrade has been pending for longer than any rewrite can take (its worker died)."""
+    return report.upgrade is UpgradeStatus.PENDING and utc_now() - report.updated_at > STALE_UPGRADE_AFTER
+
+
+# --------------------------------------------------------------------------- student
+
+
+def cached_student_report(store: Store, attempt_id: str) -> Report | None:
+    """The stored student report, or None."""
+    return store.get_report(report_id(ReportKind.STUDENT, attempt_id))
+
+
+def create_student_report(ctx: ReportContext, attempt_id: str) -> Report:
+    """Analyse a submitted attempt and store the rule-based report. Returns the stored report if it exists."""
+    existing = cached_student_report(ctx.store, attempt_id)
     if existing is not None:
         return existing
     paper = submitted_attempt_paper(ctx.store, attempt_id)
     submissions, _ = ctx.loader.submitted(paper.paper_id)
     submission = next((s for s in submissions if s.attempt.attempt_id == attempt_id), None)
-    if submission is None:  # submitted moments ago; not in a stale list
+    if submission is None:  # submitted moments ago, after the list was read
         attempt = ctx.store.get_attempt(attempt_id)
         assert attempt is not None
         submission = Submission.of(attempt, ctx.store.list_responses(attempt_id))
     metrics = analyze_attempt(paper, submission, submissions, ctx.bank, ctx.blueprint)
-    written = write_student_report(ctx.gemini, metrics)
-    report = Report(
-        report_id=report_id(ReportKind.STUDENT, attempt_id, ReportLanguage.EN),
-        kind=ReportKind.STUDENT,
-        subject_id=attempt_id,
-        lang=ReportLanguage.EN,
-        content=written.content,
-        metrics=metrics.model_dump(mode="json"),
-        path=written.path,
-        based_on=sorted({s.attempt.attempt_id for s in submissions} | {attempt_id}),
+    written = rule_based_student_report(metrics)
+    report = _report(
+        ReportKind.STUDENT,
+        attempt_id,
+        written,
+        metrics.model_dump(mode="json"),
+        sorted({s.attempt.attempt_id for s in submissions} | {attempt_id}),
+        UpgradeStatus.PENDING if ctx.gemini is not None else UpgradeStatus.FAILED,
     )
     ctx.store.save_report(report)
-    logger.info("student report %s stored (path=%s)", attempt_id, written.path.value)
+    logger.info("student report %s stored (path=rules)", attempt_id)
     return report
 
 
-def build_marathi_report(ctx: ReportContext, attempt_id: str) -> Report | None:
-    """Translate the English student report into Marathi and store it. None if translation failed."""
-    existing = cached_student_report(ctx.store, attempt_id, ReportLanguage.MR)
-    if existing is not None:
-        return existing
-    english = build_student_report(ctx, attempt_id)
-    marathi = translate_report(ctx.gemini, english.content)
-    if marathi is None:
-        logger.warning("student report %s: no Marathi translation; English will be shown", attempt_id)
-        return None
-    report = english.model_copy(
-        update={
-            "report_id": report_id(ReportKind.STUDENT, attempt_id, ReportLanguage.MR),
-            "lang": ReportLanguage.MR,
-            "content": marathi,
-            "path": ReportPath.TRANSLATED,
-        }
-    )
-    ctx.store.save_report(report)
-    return report
+def upgrade_student_report(ctx: ReportContext, attempt_id: str) -> Report:
+    """Run the Gemini rewrite of a pending student report and store the outcome."""
+    report = create_student_report(ctx, attempt_id)
+    if report.upgrade is not UpgradeStatus.PENDING:
+        return report
+    metrics = StudentMetrics.model_validate(report.metrics)
+    rules = rule_based_student_report(metrics)
+    upgraded = _upgraded(report, rewrite_student_report(ctx.gemini, rules, attempt_id))
+    ctx.store.save_report(upgraded)
+    logger.info("student report %s upgrade=%s path=%s", attempt_id, upgraded.upgrade.value, upgraded.path.value)
+    return upgraded
+
+
+def mark_upgrade_failed(store: Store, report: Report) -> Report:
+    """Give up on a lost upgrade: keep the rule-based text."""
+    failed = report.model_copy(update={"upgrade": UpgradeStatus.FAILED, "updated_at": utc_now()})
+    store.save_report(failed)
+    return failed
+
+
+# --------------------------------------------------------------------------- class
 
 
 def class_metrics(ctx: ReportContext, paper_id: str) -> tuple[ClassMetrics, int, list[str]]:
@@ -164,33 +221,52 @@ def class_metrics(ctx: ReportContext, paper_id: str) -> tuple[ClassMetrics, int,
 
 def cached_class_report(store: Store, paper_id: str) -> Report | None:
     """The stored class report, or None."""
-    return store.get_report(report_id(ReportKind.CLASS, paper_id, ReportLanguage.EN))
+    return store.get_report(report_id(ReportKind.CLASS, paper_id))
 
 
-def build_class_report(ctx: ReportContext, paper_id: str) -> Report:
-    """Return the class report, regenerating it only if submissions changed since it was written.
+def refresh_class_rules(
+    ctx: ReportContext, paper_id: str, live: tuple[ClassMetrics, list[str]] | None = None
+) -> Report | None:
+    """Make sure the stored class report covers every submission; rewrite the rules if not.
 
-    Raises:
-        NotFoundError: unknown paper.
-        ConflictError: nobody has submitted yet.
+    `live` is (metrics, submitted attempt ids) if the caller already computed them.
+    Returns the stored report, or None while nobody has submitted.
     """
-    metrics, _, based_on = class_metrics(ctx, paper_id)
+    if live is None:
+        metrics, _, based_on = class_metrics(ctx, paper_id)
+    else:
+        metrics, based_on = live
     existing = cached_class_report(ctx.store, paper_id)
     if existing is not None and existing.based_on == based_on:
         return existing
     if not based_on:
-        raise ConflictError("no submissions yet; the class report needs at least one")
-    written = write_class_report(ctx.gemini, metrics)
-    report = Report(
-        report_id=report_id(ReportKind.CLASS, paper_id, ReportLanguage.EN),
-        kind=ReportKind.CLASS,
-        subject_id=paper_id,
-        lang=ReportLanguage.EN,
-        content=written.content,
-        metrics=metrics.model_dump(mode="json"),
-        path=written.path,
-        based_on=based_on,
+        return None
+    report = _report(
+        ReportKind.CLASS,
+        paper_id,
+        rule_based_class_report(metrics),
+        metrics.model_dump(mode="json"),
+        based_on,
+        UpgradeStatus.PENDING if ctx.gemini is not None else UpgradeStatus.FAILED,
     )
     ctx.store.save_report(report)
-    logger.info("class report %s stored (path=%s, submissions=%d)", paper_id, written.path.value, len(based_on))
+    logger.info("class report %s stored (path=rules, submissions=%d)", paper_id, len(based_on))
+    return report
+
+
+def upgrade_class_report(ctx: ReportContext, paper_id: str) -> Report | None:
+    """Refresh the class report and run Gemini's rewrite, until it covers every submission."""
+    report: Report | None = None
+    for _ in range(MAX_CLASS_ROUNDS):
+        report = refresh_class_rules(ctx, paper_id)
+        if report is None or report.upgrade is not UpgradeStatus.PENDING:
+            return report
+        rules = rule_based_class_report(ClassMetrics.model_validate(report.metrics))
+        upgraded = _upgraded(report, rewrite_class_report(ctx.gemini, rules, paper_id))
+        current = cached_class_report(ctx.store, paper_id)
+        if current is not None and current.based_on == report.based_on:
+            ctx.store.save_report(upgraded)
+            logger.info("class report %s upgrade=%s path=%s", paper_id, upgraded.upgrade.value, upgraded.path.value)
+            return upgraded
+        logger.info("class report %s: new submissions during the rewrite; starting again", paper_id)
     return report

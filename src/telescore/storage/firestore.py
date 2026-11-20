@@ -7,7 +7,7 @@ Layout:
     papers/{paper_id}
     attempts/{attempt_id}
     attempts/{attempt_id}/responses/{question_id}   (doc id makes saves idempotent)
-    reports/{report_id}                             (report_id = {kind}-{subject_id}-{lang})
+    reports/{report_id}                             (report_id = {kind}-{subject_id})
 """
 
 from collections.abc import Sequence
