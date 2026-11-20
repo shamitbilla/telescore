@@ -10,6 +10,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { useParams } from "react-router";
 import { ApiError, api, type StudentPaper, type StudentQuestion } from "../lib/api";
 import { MathText } from "../lib/MathText";
+import { plainMath } from "../lib/plainText";
 import { PhoneFrame } from "../components/PhoneFrame";
 import { Button, ErrorBox, Loading } from "../components/ui";
 import {
@@ -28,6 +29,8 @@ const SYNC_EVERY_MS = 8000;
 /** A longer gap between ticks means the phone slept; don't count that as thinking time. */
 const MAX_TICK_GAP_MS = 5000;
 const NICKNAME_MAX = 30;
+/** Numerical answers save this long after the student stops typing. */
+const NUM_SAVE_DEBOUNCE_MS = 600;
 
 type SyncStatus = "saved" | "saving" | "offline";
 
@@ -289,7 +292,7 @@ function TestScreen({
                 type="button"
                 onClick={() => goTo(i)}
                 aria-current={i === index ? "step" : undefined}
-                aria-label={`Question ${i + 1}${done ? ", answered" : ""}`}
+                aria-label={`Question ${i + 1}, ${done ? "answered" : "not answered"}${i === index ? ", on screen" : ""}`}
                 className={`h-9 min-w-9 rounded-lg text-sm font-semibold ${
                   i === index
                     ? "bg-brand text-white"
@@ -405,7 +408,7 @@ function McqOptions({
   return (
     <fieldset>
       <legend className="sr-only">Choose one answer</legend>
-      <div className="flex flex-col gap-3">
+      <div role="radiogroup" aria-label="Options" className="flex flex-col gap-3">
         {options.map((opt, i) => {
           const value = String(i + 1);
           const chosen = answer === value;
@@ -415,6 +418,7 @@ function McqOptions({
               type="button"
               role="radio"
               aria-checked={chosen}
+              aria-label={`Option ${String.fromCharCode(65 + i)}: ${plainMath(opt)}`}
               onClick={() => onAnswer(value)}
               className={`flex min-h-14 items-start gap-3 rounded-xl border-2 px-4 py-3 text-left text-base transition-colors ${
                 chosen ? "border-brand bg-brand-soft" : "border-line bg-white hover:border-slate-400"
@@ -428,7 +432,7 @@ function McqOptions({
               >
                 {String.fromCharCode(65 + i)}
               </span>
-              <span className="min-w-0 flex-1 overflow-x-auto">
+              <span className="min-w-0 flex-1 break-words">
                 <MathText text={opt} />
               </span>
             </button>
@@ -452,13 +456,19 @@ function NumericAnswer({ answer, onAnswer }: { answer: string | null; onAnswer: 
   const [draft, setDraft] = useState(answer ?? "");
   const valid = draft.trim() === "" || isNumericAnswer(draft);
 
-  // Save when the student leaves the box (or presses Enter), so answer changes are
-  // counted per finished value, not per keystroke. Empty means skipped.
+  // Save once typing pauses (so a refresh never loses it), and on blur or Enter.
+  // Answer changes are counted per saved value, not per keystroke. Empty means skipped.
   function commit() {
     const v = draft.trim();
     if (v === "") onAnswer(null);
     else if (isNumericAnswer(v)) onAnswer(v);
   }
+
+  useEffect(() => {
+    const id = window.setTimeout(commit, NUM_SAVE_DEBOUNCE_MS);
+    return () => window.clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- re-arm only when the draft changes
+  }, [draft]);
 
   return (
     <div>
@@ -482,7 +492,7 @@ function NumericAnswer({ answer, onAnswer }: { answer: string | null; onAnswer: 
         }`}
       />
       <p id="num-help" className={`mt-1 text-sm ${valid ? "text-muted" : "text-bad"}`}>
-        {valid ? (answer !== null ? `Saved: ${answer}` : "Type a number, then tap outside the box to save.") : "Please type a number, e.g. 12 or 0.5"}
+        {valid ? (answer !== null ? `Saved: ${answer}` : "Type a number. It saves as you type.") : "Please type a number, e.g. 12 or 0.5"}
       </p>
     </div>
   );

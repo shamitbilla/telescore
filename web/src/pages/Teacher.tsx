@@ -1,6 +1,7 @@
 /** "/teacher": the blueprint as chapter cards, chapter selection, and paper making. */
 import { useEffect, useRef, useState } from "react";
 import { api, type BlueprintView, type PaperCreated } from "../lib/api";
+import { examTitle } from "../lib/plainText";
 import { ChapterCard } from "../components/ChapterCard";
 import { PaperReady } from "../components/PaperReady";
 import { Button, ErrorBox, Loading, TopBar } from "../components/ui";
@@ -75,7 +76,7 @@ export function Teacher() {
         {blueprint && (
           <>
             <h1 className="text-3xl font-bold text-brand">
-              {blueprint.exam} {blueprint.subject}: next paper forecast
+              {examTitle(blueprint.target, blueprint.subject)}: next paper forecast
             </h1>
             <p className="mt-2 max-w-3xl text-muted">
               Predicted questions per chapter out of {blueprint.total_questions}, biggest first. {blueprint.history_note}
