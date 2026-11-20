@@ -94,12 +94,14 @@ export interface ResponseInput {
 
 export type Lang = "en" | "mr";
 export type Outcome = "correct" | "wrong" | "skipped";
-export type ReportPath = "gemini" | "gemini_retry" | "template" | "translated";
+/** Who wrote the text shown: code ("rules") or Gemini's checked rewrite (English only). */
+export type ReportPath = "rules" | "gemini" | "gemini_retry";
+/** Progress of the background Gemini rewrite of the English report. */
+export type UpgradeStatus = "pending" | "done" | "failed";
 
 export interface ReportContent {
   headline: string;
   actions: string[];
-  chapters: { name: string; line: string }[];
 }
 
 export interface QuestionResult {
@@ -145,6 +147,7 @@ export interface StudentMetrics {
   accuracy_percent: number;
   marks_lost: number;
   total_time_s: number;
+  mean_time_s: number;
   answer_changes: number;
   questions_changed: number;
   chapters: ChapterResult[];
@@ -164,14 +167,12 @@ export interface StudentMetrics {
 }
 
 export interface StudentReport {
-  status: "pending" | "ready";
   attempt_id: string;
-  lang: Lang;
-  requested_lang: Lang;
-  notice: string | null;
-  path: ReportPath | null;
-  metrics: StudentMetrics | null;
-  report: ReportContent | null;
+  language: Lang;
+  path: ReportPath;
+  upgrade: UpgradeStatus;
+  metrics: StudentMetrics;
+  report: ReportContent;
 }
 
 export interface ClassStudent {
@@ -186,6 +187,8 @@ export interface ClassStudent {
   accuracy_percent: number;
   rapid_guesses: number;
   rapid_guesses_wrong: number;
+  marks_lost_fast_wrong: number;
+  marks_lost_rushing: number;
   guessing_flagged: boolean;
   rushing_flagged: boolean;
 }
@@ -206,7 +209,21 @@ export interface ClassMetrics {
   questions: number;
   max_score: number;
   mean_score: number;
+  highest_score: number;
+  lowest_score: number;
   class_accuracy_percent: number;
+  marks_lost_guessing_total: number;
+  marks_lost_rushing_total: number;
+  hardest_question: {
+    position: number;
+    question_id: string;
+    unit_id: string;
+    chapter: string;
+    topic: string;
+    wrong: number;
+    skipped: number;
+    marks_lost_total: number;
+  } | null;
   chapters: ClassChapter[];
   students: ClassStudent[];
   reteach: {
@@ -222,7 +239,9 @@ export interface ClassMetrics {
 
 export interface ClassReport {
   paper_id: string;
+  language: Lang;
   path: ReportPath;
+  upgrade: UpgradeStatus;
   submissions: number;
   report: ReportContent;
   metrics: ClassMetrics;
@@ -235,7 +254,6 @@ export interface PaperResults {
   students: { label: string; nickname: string; attempt_id: string; score: number }[];
   metrics: ClassMetrics;
   class_report: ClassReport | null;
-  class_report_is_current: boolean;
 }
 
 /** An API error with the HTTP status and the server's message. */
@@ -288,5 +306,4 @@ export const api = {
   studentReport: (attemptId: string, lang: Lang) =>
     request<StudentReport>("GET", `/api/attempts/${encodeURIComponent(attemptId)}/report?lang=${lang}`),
   results: (paperId: string) => request<PaperResults>("GET", `/api/papers/${encodeURIComponent(paperId)}/results`),
-  classReport: (paperId: string) => request<ClassReport>("POST", `/api/papers/${encodeURIComponent(paperId)}/report`),
 };

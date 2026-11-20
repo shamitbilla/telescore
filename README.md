@@ -21,16 +21,21 @@ Gemini via the `google-genai` SDK.
 | **Paper Maker**: builds a test that follows the blueprint | `engine/paper_maker.py` | no |
 | **Test Runner**: the phone test; records answer and time per question | `engine/test_runner.py` | no |
 | **Analyzer**: marks lost per chapter, guessing, rushing, predicted score range | `engine/analyzer.py` | no |
-| **Report Writer**: teacher and student reports from the Analyzer's numbers | `engine/report_writer.py` | Gemini writes, `engine/number_check.py` checks every number |
+| **Report Writer**: teacher and student reports from the Analyzer's numbers | `engine/report_writer.py` | code writes the report; Gemini may reword it in English, `engine/report_text.py` checks it |
 
 Rule: the LLM never predicts or computes numbers. No student names ever reach a model.
 
-How a report is written: the Analyzer computes every number. Gemini gets only that metrics JSON
-(students are "the student" or "Student 2", never nicknames) and returns
-`{headline, actions[3], chapters[{name, line}]}`. Code then checks every number in the text
-against the metrics. One failure gets one retry that names the bad numbers; a second failure,
-or Gemini being unavailable, falls back to a plain template built from the metrics. The path
-taken (`gemini`, `gemini_retry`, `template`, `translated`) is logged and stored with the report.
+How a report is written: the Analyzer computes every number and `engine/report_facts.py` names
+them (`{score}`, `{top_chapter}`, `{action_1_marks}`...). On submit, code writes the report at once
+from sentence templates (`engine/report_rules.py`, 7 situations; sentences in English and Marathi in
+`engine/report_translations.py`). In the background Gemini rewrites the English text to read more
+naturally, but it sees only the fact names and meanings (numbers hidden, students as "Student 2")
+and must write every number as a `{placeholder}`. Code rejects any digit, unknown placeholder,
+field name, generic advice ("practice more") or action that names no chapter, topic, question or
+behaviour; one regeneration with the reasons, otherwise the rule-based text stays. Code fills in
+the values, so Gemini never writes a number. Marathi is always the rule-based text: instant, no
+model call, the same numbers (`docs/marathi_templates.md` lists every sentence for proofreading).
+The path (`rules`, `gemini`, `gemini_retry`) is logged and stored with the report.
 
 ## Layout
 
@@ -38,11 +43,13 @@ taken (`gemini`, `gemini_retry`, `template`, `translated`) is logged and stored 
 src/telescore/
   core/      domain models, syllabus (U1-U20), config, GeminiClient
   engine/    business logic, no HTTP: blueprint_view, paper_maker, test_runner, analyzer,
-             number_check, report_writer, report_service
+             report_facts, report_translations, report_rules, report_text, report_writer,
+             report_service
   storage/   Store interface (InMemoryStore, FirestoreStore) and data file loaders
   api/       FastAPI app: thin routes that call engine; also serves the built frontend
 web/         React + TypeScript + Vite + Tailwind; KaTeX for maths, built into web/dist
 scripts/     seed_reference_data.py: data files -> Firestore + Cloud Storage
+             export_marathi_templates.py: writes docs/marathi_templates.md
 tests/       pytest, mirrors src; tests/fixtures has synthetic data in the real formats
 data/        local only, gitignored: question_bank_clean.json, blueprint.json, diagrams/
 ```
@@ -55,7 +62,7 @@ data/        local only, gitignored: question_bank_clean.json, blueprint.json, d
 | Blueprints | Firestore `blueprints/{blueprint_id}`, active one in `config/active_blueprint` | seed script |
 | Diagrams | private bucket `gs://telescore-diagrams-buildathon/diagrams/{question_id}`, served at `/api/diagrams/{question_id}` | seed script |
 | Papers, attempts, responses | Firestore | the app |
-| Reports, with the metrics they were checked against | Firestore `reports/{kind}-{subject_id}-{lang}` | the app |
+| Reports (English), with the facts and metrics they were built from | Firestore `reports/{kind}-{subject_id}` | the app |
 
 The app reads questions and the active blueprint once at startup and caches them.
 
@@ -110,6 +117,7 @@ gcloud run deploy telescore \
   --service-account telescore-run@telescore-buildathon.iam.gserviceaccount.com \
   --set-secrets GEMINI_API_KEY=gemini-api-key:latest \
   --set-env-vars GEMINI_BACKEND=api_key,TELESCORE_STORE=firestore,TELESCORE_DIAGRAMS=gcs,TELESCORE_DIAGRAMS_BUCKET=telescore-diagrams-buildathon,GOOGLE_CLOUD_PROJECT=telescore-buildathon \
+  --min-instances 1 --no-cpu-throttling \
   --allow-unauthenticated
 ```
 
@@ -126,8 +134,8 @@ on the diagrams bucket, and `roles/secretmanager.secretAccessor` on `gemini-api-
 | GET | `/api/papers/{id}` | student-safe paper (no answers) |
 | POST | `/api/papers/{id}/attempts` | join with a nickname, returns `attempt_id` |
 | PUT | `/api/attempts/{id}/responses` | save answer, time_ms, answer_changes (idempotent) |
-| POST | `/api/attempts/{id}/submit` | lock the attempt (idempotent) and start its report |
-| GET | `/api/attempts/{id}/report?lang=en\|mr` | `status` pending or ready, metrics, report; Marathi translated on first request |
-| GET | `/api/papers/{id}/results` | submissions so far, in-progress count, class metrics, cached class report |
-| POST | `/api/papers/{id}/report` | write the class report, or return it if no new submissions arrived |
+| POST | `/api/attempts/{id}/submit` | lock the attempt (idempotent), store its rule-based report, start the Gemini rewrite |
+| GET | `/api/attempts/{id}/report?lang=en\|mr` | metrics and report, ready at once; `upgrade` pending while Gemini rewords the English text; Marathi is rule-based |
+| GET | `/api/papers/{id}/results?lang=en\|mr` | submissions so far, in-progress count, class metrics, class report covering every submission |
+| POST | `/api/papers/{id}/report?lang=en\|mr` | the class report covering every submission (409 before the first) |
 | GET | `/api/diagrams/{question_id}` | a question's diagram, read from the private bucket |

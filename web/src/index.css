@@ -14,6 +14,14 @@
   --color-warn: #92400e;
   --color-warn-soft: #fef3c7;
   --color-bad: #991b1b;
+  /* Chart marks (never used for text). Outcome colours always come with a glyph or label. */
+  --color-viz-right: #0ca30c;
+  --color-viz-wrong: #d03b3b;
+  --color-viz-skipped: #b4b2a9;
+  --color-viz-track: #cde2fb;
+  --color-viz-range: #2a78d6;
+  --color-viz-grid: #e1e0d9;
+  --color-viz-axis: #c3c2b7;
   --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif;
 }
 

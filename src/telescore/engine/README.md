@@ -20,13 +20,21 @@ Business logic as plain functions. No HTTP, no direct I/O: storage comes in as a
   answer changes, and a rough JEE Main Physics range (per-chapter Beta shrunk toward the class
   mean, 2,000 simulated 25-question papers from the blueprint, 10th-90th percentile). Per
   paper: student x chapter grid, class averages, re-teach chapter, guessers and rushers.
-- `number_check.py`: every number in Gemini's text must match a metric (at the precision it is
-  written, or as a percentage). Translations must keep exactly the same numbers.
-- `report_writer.py`: Gemini writes `{headline, actions[3], chapters[{name, line}]}` from the
-  metrics only (no nicknames, no ids). Failed number check: one retry naming the bad numbers,
-  then a plain template. Gemini down: template at once. Marathi: translation of the checked
-  English report.
-- `report_service.py`: loads submissions (submitted ones are cached in memory), runs the
-  Analyzer and Report Writer, and stores each report with the exact metrics it was checked
-  against. Class reports are rewritten only when new submissions arrive.
-
+- `report_facts.py`: named facts copied from the metrics (`{score}`, `{top_chapter}`...), each with
+  a meaning and a kind. The only thing report writers see. Labels ("Questions 3 and 5") come in
+  the report language; numbers are identical in every language.
+- `report_translations.py`: every rule-based sentence and label in English and Marathi, one
+  file for proofreading (`docs/marathi_templates.md` is generated from it by
+  `scripts/export_marathi_templates.py`). Both languages use exactly the same placeholders.
+- `report_rules.py`: the rule-based report. The headline follows one of 7 situations (all
+  correct, guessing, rushing, many blanks, topic cluster, strong with one weak chapter, mixed);
+  the 3 actions are the 3 causes that would win back the most marks. Class report: re-teach,
+  guessers, rushers, hardest question, ranked by marks.
+- `report_text.py`: checks a draft (no digits outside placeholders, known placeholders only,
+  no field names, no generic advice, every action specific) and fills the values in.
+- `report_writer.py`: rule-based report first (instant, English or Marathi, no model call),
+  then an English-only Gemini rewrite that must pass the same checks; one regeneration with
+  the reasons, otherwise the rule-based text stays. Gemini never writes a number.
+- `report_service.py`: loads submissions (submitted ones are cached in memory), stores the
+  rule-based report on submit and upgrades it in the background, each report with the facts
+  and metrics it was built from. Class reports are refreshed when submissions change.

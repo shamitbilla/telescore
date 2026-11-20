@@ -1,153 +1,90 @@
 /**
  * The student's report, shown on the phone right after submit.
  *
- * Polls GET /api/attempts/{id}/report until it is ready (the server writes it in the
- * background after submit). Then: score, rough JEE Main Physics estimate, marks lost by
- * chapter, guessing or rushing explained kindly, Gemini's 3 actions, an English / मराठी
- * toggle, and a question-by-question review with the correct answer.
+ * The report exists the moment the attempt is submitted (written by code from the Analyzer's
+ * numbers). In English, Gemini may then rewrite the wording in the background; while that is
+ * "pending" this view polls and swaps the text in when it arrives. Marathi is always the
+ * rule-based text: instant, no model call, the same numbers.
  *
- * Every number on screen comes from the Analyzer's metrics; the written text was checked
- * against the same metrics on the server.
+ * Sections, top to bottom: score, JEE Physics estimate, where marks were lost, fix first,
+ * time per question, what to do next, question review.
+ * Every number on screen comes from StudentMetrics; nothing is computed from text.
  */
-import { useEffect, useState } from "react";
-import { api, type Lang, type QuestionResult, type StudentMetrics, type StudentPaper, type StudentReport } from "../lib/api";
+import { useEffect, useState, type ReactNode } from "react";
+import { api, type Lang, type Outcome, type QuestionResult, type StudentMetrics, type StudentPaper, type StudentReport } from "../lib/api";
 import { MathText } from "../lib/MathText";
+import { fmt, LABELS, type Labels } from "../i18n";
 import { ErrorBox } from "./ui";
 
-const POLL_MS = 2000;
-
-const TEXT = {
-  en: {
-    preparing: "Preparing your report",
-    preparingMarathi: "Preparing the Marathi report",
-    submitted: "Submitted.",
-    yourScore: "Your score",
-    outOf: "out of",
-    right: "right",
-    wrong: "wrong",
-    skipped: "skipped",
-    estimate: "JEE Main Physics: rough estimate",
-    estimateNote: "From this test only. It gets more accurate with every test you take.",
-    nextSteps: "What to do next",
-    chapters: "Where marks were lost",
-    marksLost: "marks lost",
-    noneLost: "no marks lost",
-    guessTitle: "Some answers were very fast",
-    rushTitle: "The end of the test was rushed",
-    review: "Question by question",
-    yourAnswer: "Your answer",
-    correctAnswer: "Correct answer",
-    notAnswered: "Not answered",
-    seconds: "s",
-    fast: "very fast",
-    question: "Question",
-  },
-  mr: {
-    preparing: "तुमचा अहवाल तयार होत आहे",
-    preparingMarathi: "मराठी अहवाल तयार होत आहे",
-    submitted: "सबमिट झाले.",
-    yourScore: "तुमचे गुण",
-    outOf: "पैकी",
-    right: "बरोबर",
-    wrong: "चूक",
-    skipped: "सोडले",
-    estimate: "JEE Main Physics: अंदाजे गुण",
-    estimateNote: "फक्त या टेस्टवरून. प्रत्येक टेस्टनंतर हा अंदाज अधिक अचूक होतो.",
-    nextSteps: "पुढे काय करायचे",
-    chapters: "गुण कुठे गेले",
-    marksLost: "गुण गेले",
-    noneLost: "एकही गुण गेला नाही",
-    guessTitle: "काही उत्तरे खूप घाईत दिली",
-    rushTitle: "टेस्टचा शेवट घाईत झाला",
-    review: "प्रश्नानुसार",
-    yourAnswer: "तुमचे उत्तर",
-    correctAnswer: "बरोबर उत्तर",
-    notAnswered: "उत्तर दिले नाही",
-    seconds: "सेकंद",
-    fast: "खूप जलद",
-    question: "प्रश्न",
-  },
-} as const;
-
-type Text = (typeof TEXT)[Lang];
-
-function guessingText(m: StudentMetrics, lang: Lang): string {
-  const { rapid_guesses: n, rapid_guesses_wrong: w } = m.guessing;
-  return lang === "mr"
-    ? `${n} उत्तरे काही सेकंदांतच दिली, आणि त्यापैकी ${w} चुकली. चुकीच्या उत्तराने गुण कमी होतात. प्रश्न सुटत नसेल तर तो सोडणे पूर्णपणे ठीक आहे.`
-    : `${n} answers came in just a few seconds, and ${w} of them were wrong. A wrong answer costs marks, so a quick guess usually hurts. If you can't work a question out, it is fine to skip it.`;
-}
-
-function rushingText(m: StudentMetrics, lang: Lang): string {
-  const r = m.rushing;
-  return lang === "mr"
-    ? `शेवटच्या ${r.last_questions} प्रश्नांना प्रत्येकी सुमारे ${r.last_mean_time_s} सेकंद मिळाले (आधी ${r.early_mean_time_s} सेकंद), आणि बरोबर उत्तरे ${r.early_accuracy_percent}% वरून ${r.last_accuracy_percent}% वर आली. शेवटपर्यंत एकसारख्या वेगाने सोडवण्याचा प्रयत्न करा.`
-    : `Your last ${r.last_questions} questions got about ${r.last_mean_time_s} s each, against ${r.early_mean_time_s} s before, and right answers fell from ${r.early_accuracy_percent}% to ${r.last_accuracy_percent}%. Try to keep a steady pace right to the end.`;
-}
+const UPGRADE_POLL_MS = 2000;
+const ERROR_RETRY_MS = 4000;
 
 export function StudentReportView({ paper, attemptId, nickname }: { paper: StudentPaper; attemptId: string; nickname: string }) {
   const [lang, setLang] = useState<Lang>("en");
   const [reports, setReports] = useState<Partial<Record<Lang, StudentReport>>>({});
   const [error, setError] = useState<string | null>(null);
-  const current = reports[lang];
-  const t = TEXT[lang];
+  const report = reports[lang];
+  const t = LABELS[lang];
 
   useEffect(() => {
-    if (reports[lang]?.status === "ready") return;
+    const have = reports[lang];
+    if (have && (have.language !== "en" || have.upgrade !== "pending")) return;
     let cancelled = false;
     let timer: number | undefined;
-    const poll = async () => {
+    const load = async () => {
       try {
         const r = await api.studentReport(attemptId, lang);
         if (cancelled) return;
         setError(null);
         setReports((prev) => ({ ...prev, [lang]: r }));
-        if (r.status !== "ready") timer = window.setTimeout(poll, POLL_MS);
+        if (r.language === "en" && r.upgrade === "pending") timer = window.setTimeout(load, UPGRADE_POLL_MS);
       } catch (e) {
         if (cancelled) return;
         setError(e instanceof Error ? e.message : String(e));
-        timer = window.setTimeout(poll, POLL_MS * 2);
+        timer = window.setTimeout(load, ERROR_RETRY_MS);
       }
     };
-    void poll();
+    void load();
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- re-run only when the language or attempt changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reload only when the language or attempt changes
   }, [attemptId, lang]);
 
-  const ready = current?.status === "ready" && current.metrics && current.report;
-
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <header className="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
-        <p className="truncate font-semibold">{nickname}</p>
-        <LangToggle lang={lang} onChange={setLang} />
+    <div className="flex min-h-0 flex-1 flex-col bg-white">
+      <header className="flex items-center justify-between gap-3 border-b border-line px-4 py-2.5">
+        <p className="min-w-0 truncate font-semibold">{nickname}</p>
+        <LangToggle lang={lang} onChange={setLang} label={t.languageGroup} />
       </header>
-      <main className="min-h-0 flex-1 overflow-y-auto px-4 py-5" lang={current?.lang ?? lang}>
-        {error && !ready && (
-          <div className="mb-4">
-            <ErrorBox>Could not load the report yet: {error}. Retrying…</ErrorBox>
+      <main className="min-h-0 flex-1 overflow-y-auto" lang={lang}>
+        {error && !report && (
+          <div className="p-4">
+            <ErrorBox>{fmt(t.loadError, { error })}</ErrorBox>
           </div>
         )}
-        {!ready ? (
-          <Preparing label={lang === "mr" && reports.en?.status === "ready" ? t.preparingMarathi : t.preparing} t={t} />
+        {report ? (
+          <ReportBody report={report} paper={paper} t={t} />
         ) : (
-          <ReportBody report={current} paper={paper} t={TEXT[current.lang]} />
+          !error && (
+            <p role="status" className="p-8 text-center text-muted">
+              {t.loading}…
+            </p>
+          )
         )}
       </main>
     </div>
   );
 }
 
-function LangToggle({ lang, onChange }: { lang: Lang; onChange: (l: Lang) => void }) {
+function LangToggle({ lang, onChange, label }: { lang: Lang; onChange: (l: Lang) => void; label: string }) {
   const options: { value: Lang; label: string }[] = [
     { value: "en", label: "English" },
     { value: "mr", label: "मराठी" },
   ];
   return (
-    <div role="group" aria-label="Report language" className="flex rounded-xl border-2 border-brand p-0.5">
+    <div role="group" aria-label={label} className="flex shrink-0 rounded-full bg-slate-100 p-1">
       {options.map((o) => (
         <button
           key={o.value}
@@ -155,8 +92,8 @@ function LangToggle({ lang, onChange }: { lang: Lang; onChange: (l: Lang) => voi
           aria-pressed={lang === o.value}
           lang={o.value}
           onClick={() => onChange(o.value)}
-          className={`min-h-11 rounded-lg px-3 text-sm font-semibold ${
-            lang === o.value ? "bg-brand text-white" : "text-brand hover:bg-brand-soft"
+          className={`min-h-11 min-w-11 rounded-full px-4 text-sm font-semibold ${
+            lang === o.value ? "bg-brand text-white" : "text-brand hover:bg-white"
           }`}
         >
           {o.label}
@@ -166,162 +103,274 @@ function LangToggle({ lang, onChange }: { lang: Lang; onChange: (l: Lang) => voi
   );
 }
 
-function Preparing({ label, t }: { label: string; t: Text }) {
+function ReportBody({ report, paper, t }: { report: StudentReport; paper: StudentPaper; t: Labels }) {
+  const m = report.metrics;
+  const polishing = report.language === "en" && report.upgrade === "pending";
   return (
-    <div className="flex flex-col items-center justify-center py-16 text-center" role="status" aria-live="polite">
-      <div className="flex h-20 w-20 items-center justify-center rounded-full bg-good-soft text-4xl text-good" aria-hidden="true">
-        ✓
-      </div>
-      <h1 className="mt-6 text-3xl font-bold">{t.submitted}</h1>
-      <p className="mt-3 flex items-center gap-3 text-lg">
-        <span className="h-5 w-5 animate-spin rounded-full border-[3px] border-brand border-t-transparent" aria-hidden="true" />
-        {label}…
-      </p>
-    </div>
-  );
-}
-
-function ReportBody({ report, paper, t }: { report: StudentReport; paper: StudentPaper; t: Text }) {
-  const m = report.metrics!;
-  const content = report.report!;
-  const lines = new Map(content.chapters.map((c, i) => [i, c.line]));
-  return (
-    <div className="space-y-6">
-      {report.notice && <p className="rounded-xl bg-warn-soft p-3 text-sm text-warn">{report.notice}</p>}
-
-      <section aria-labelledby="score-title" className="rounded-2xl bg-brand p-5 text-white">
-        <h1 id="score-title" className="text-sm font-semibold uppercase tracking-widest opacity-80">
-          {t.yourScore}
-        </h1>
-        <p className="mt-1 text-5xl font-bold tabular-nums">
-          {m.score} <span className="text-2xl font-semibold opacity-80">{t.outOf} {m.max_score}</span>
+    <>
+      <ScoreBand m={m} t={t} />
+      <div className="space-y-8 px-4 pb-10 pt-5">
+        <p className="text-xl font-semibold leading-snug" aria-live="polite">
+          {report.report.headline}
         </p>
-        <p className="mt-2 text-base opacity-90">
-          {m.correct} {t.right} · {m.wrong} {t.wrong} · {m.skipped} {t.skipped}
-        </p>
-      </section>
-
-      <p className="text-lg font-semibold leading-snug">{content.headline}</p>
-
-      {m.predicted && (
-        <section aria-labelledby="estimate-title" className="rounded-2xl border-2 border-line bg-white p-4">
-          <h2 id="estimate-title" className="font-semibold">
-            {t.estimate}
-          </h2>
-          <p className="mt-1 text-3xl font-bold tabular-nums text-brand">
-            {m.predicted.low} – {m.predicted.high}{" "}
-            <span className="text-lg font-semibold text-muted">
-              {t.outOf} {m.predicted.max_score}
-            </span>
-          </p>
-          <p className="mt-1 text-sm text-muted">{t.estimateNote}</p>
-        </section>
-      )}
-
-      {m.guessing.flagged && (
-        <Callout title={t.guessTitle}>{guessingText(m, report.lang)}</Callout>
-      )}
-      {m.rushing.flagged && <Callout title={t.rushTitle}>{rushingText(m, report.lang)}</Callout>}
-
-      <section aria-labelledby="actions-title">
-        <h2 id="actions-title" className="text-xl font-bold">
-          {t.nextSteps}
-        </h2>
-        <ol className="mt-3 space-y-3">
-          {content.actions.map((a, i) => (
-            <li key={i} className="flex gap-3 rounded-xl bg-brand-soft p-3">
-              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-brand text-sm font-bold text-white" aria-hidden="true">
-                {i + 1}
-              </span>
-              <span>{a}</span>
-            </li>
-          ))}
-        </ol>
-      </section>
-
-      <section aria-labelledby="chapters-title">
-        <h2 id="chapters-title" className="text-xl font-bold">
-          {t.chapters}
-        </h2>
-        <ul className="mt-3 space-y-3">
-          {m.chapters.map((c, i) => {
-            const max = c.questions * 5;
-            const name = content.chapters[i]?.name ?? c.chapter;
-            return (
-              <li key={c.unit_id} className="rounded-xl border border-line bg-white p-3">
-                <div className="flex items-baseline justify-between gap-3">
-                  <h3 className="font-semibold">{name}</h3>
-                  <p className={`shrink-0 text-sm font-semibold ${c.marks_lost ? "text-bad" : "text-good"}`}>
-                    {c.marks_lost ? `−${c.marks_lost} ${t.marksLost}` : t.noneLost}
-                  </p>
-                </div>
-                <div className="mt-2 h-2.5 overflow-hidden rounded-full bg-slate-200" aria-hidden="true">
-                  <div className="h-full rounded-full bg-bad" style={{ width: `${Math.min(100, (100 * c.marks_lost) / max)}%` }} />
-                </div>
-                <p className="mt-1 text-sm text-muted">
-                  {c.correct}/{c.questions} {t.right}
-                </p>
-                {lines.get(i) && <p className="mt-1 text-base">{lines.get(i)}</p>}
+        <Estimate m={m} t={t} />
+        <MarksLost m={m} t={t} />
+        <FixFirst m={m} t={t} />
+        <TimeChart m={m} t={t} />
+        <Section id="actions" title={t.actionsTitle}>
+          <ol className="space-y-3" aria-live="polite">
+            {report.report.actions.map((a, i) => (
+              <li key={i} className="flex gap-3">
+                <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-brand text-sm font-bold text-white" aria-hidden="true">
+                  {i + 1}
+                </span>
+                <span>{a}</span>
               </li>
-            );
-          })}
-        </ul>
-      </section>
-
-      <Review paper={paper} results={m.question_results} t={t} />
-    </div>
+            ))}
+          </ol>
+          {polishing && <p className="mt-3 text-sm text-muted">{t.polishing}</p>}
+        </Section>
+        <Review paper={paper} results={m.question_results} t={t} />
+      </div>
+    </>
   );
 }
 
-function Callout({ title, children }: { title: string; children: string }) {
+function Section({ id, title, children }: { id: string; title: string; children: ReactNode }) {
   return (
-    <section className="rounded-2xl border-2 border-warn/30 bg-warn-soft p-4 text-ink">
-      <h2 className="font-semibold text-warn">{title}</h2>
-      <p className="mt-1">{children}</p>
+    <section aria-labelledby={`${id}-title`} className="border-t border-line pt-5">
+      <h2 id={`${id}-title`} className="mb-3 text-lg font-bold">
+        {title}
+      </h2>
+      {children}
     </section>
   );
 }
 
-const OUTCOME_STYLE: Record<QuestionResult["outcome"], string> = {
+// --------------------------------------------------------------------------- score
+
+function ScoreBand({ m, t }: { m: StudentMetrics; t: Labels }) {
+  const parts: { outcome: Outcome; n: number }[] = [
+    { outcome: "correct", n: m.correct },
+    { outcome: "wrong", n: m.wrong },
+    { outcome: "skipped", n: m.skipped },
+  ];
+  return (
+    <section aria-labelledby="score-title" className="bg-brand px-4 pb-5 pt-4 text-white">
+      <h1 id="score-title" className="text-base font-medium text-white/80">
+        {t.submitted}. {t.scoreTitle}
+      </h1>
+      <p className="mt-1 flex items-baseline gap-2">
+        <span className="text-6xl font-bold leading-none">{m.score}</span>
+        <span className="text-xl font-medium text-white/85">{fmt(t.scoreOutOf, { max: m.max_score })}</span>
+      </p>
+      <p className="mt-3 text-base">{fmt(t.scoreBreakdown, { right: m.correct, wrong: m.wrong, skipped: m.skipped })}</p>
+      <div className="mt-2 flex h-2 gap-0.5" aria-hidden="true">
+        {parts
+          .filter((p) => p.n > 0)
+          .map((p) => (
+            <span key={p.outcome} className={`rounded-full ${OUTCOME_FILL[p.outcome]}`} style={{ flexGrow: p.n }} />
+          ))}
+      </div>
+    </section>
+  );
+}
+
+// --------------------------------------------------------------------------- estimate
+
+function Estimate({ m, t }: { m: StudentMetrics; t: Labels }) {
+  const p = m.predicted;
+  if (!p) {
+    return (
+      <Section id="estimate" title={t.estimateTitle}>
+        <p className="text-muted">{t.estimateMissing}</p>
+      </Section>
+    );
+  }
+  const pct = (v: number) => `${(100 * v) / p.max_score}%`;
+  const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => Math.round(f * p.max_score));
+  const range = fmt(t.estimateRange, { low: p.low, high: p.high, max: p.max_score });
+  return (
+    <Section id="estimate" title={t.estimateTitle}>
+      <p className="text-3xl font-bold text-brand">{range}</p>
+      <div className="relative mt-4 h-4 rounded-full bg-viz-track" role="img" aria-label={range}>
+        <div className="absolute inset-y-0 rounded-full bg-viz-range" style={{ left: pct(p.low), width: pct(Math.max(p.high - p.low, 1)) }} />
+        <div className="absolute -inset-y-1 w-0.5 rounded bg-ink" style={{ left: pct(p.median) }} />
+      </div>
+      <div className="relative mt-1 h-5 text-xs tabular-nums text-muted" aria-hidden="true">
+        {ticks.map((v, i) => (
+          <span key={v} className="absolute" style={{ left: pct(v), transform: i === 0 ? "none" : i === ticks.length - 1 ? "translateX(-100%)" : "translateX(-50%)" }}>
+            {v}
+          </span>
+        ))}
+      </div>
+      <p className="mt-1 text-sm text-muted">{t.estimateNote}</p>
+    </Section>
+  );
+}
+
+// --------------------------------------------------------------------------- marks lost
+
+function MarksLost({ m, t }: { m: StudentMetrics; t: Labels }) {
+  const lost = m.chapters.filter((c) => c.marks_lost > 0).sort((a, b) => b.marks_lost - a.marks_lost);
+  const max = Math.max(1, ...lost.map((c) => c.marks_lost));
+  return (
+    <Section id="lost" title={t.lostTitle}>
+      {lost.length === 0 ? (
+        <p>{t.lostNone}</p>
+      ) : (
+        <ul className="space-y-3">
+          {lost.map((c) => (
+            <li key={c.unit_id}>
+              <p className="text-[0.95rem] font-medium leading-tight">{c.chapter}</p>
+              <div className="mt-1 flex items-center gap-2">
+                <div className="h-4 flex-1" aria-hidden="true">
+                  <div className="h-full rounded-r bg-viz-wrong" style={{ width: `${(100 * c.marks_lost) / max}%`, minWidth: "4px" }} />
+                </div>
+                <span className="w-20 shrink-0 text-right text-sm font-semibold tabular-nums">{fmt(t.lostValue, { lost: c.marks_lost })}</span>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Section>
+  );
+}
+
+function FixFirst({ m, t }: { m: StudentMetrics; t: Labels }) {
+  const items = m.fix_first.slice(0, 3);
+  if (items.length === 0) return null;
+  return (
+    <Section id="fix" title={t.fixTitle}>
+      <ol className="space-y-3">
+        {items.map((f, i) => (
+          <li key={f.unit_id} className="border-l-4 border-brand pl-3">
+            <p className="font-semibold">
+              <span className="sr-only">{i + 1}. </span>
+              {f.chapter}
+            </p>
+            <p className="text-[0.95rem] text-muted">{fmt(t.fixWhy, { lost: f.marks_lost, share: f.share_of_next_paper_percent })}</p>
+          </li>
+        ))}
+      </ol>
+    </Section>
+  );
+}
+
+// --------------------------------------------------------------------------- time per question
+
+const OUTCOME_FILL: Record<Outcome, string> = {
+  correct: "bg-viz-right",
+  wrong: "bg-viz-wrong",
+  skipped: "bg-viz-skipped",
+};
+const OUTCOME_GLYPH: Record<Outcome, string> = { correct: "✓", wrong: "✗", skipped: "–" };
+
+function outcomeLabel(o: Outcome, t: Labels): string {
+  return o === "correct" ? t.right : o === "wrong" ? t.wrong : t.skipped;
+}
+
+function TimeChart({ m, t }: { m: StudentMetrics; t: Labels }) {
+  const results = m.question_results;
+  const max = Math.max(1, ...results.map((r) => r.time_s));
+  const rushedFrom = m.rushing.flagged ? results.length - m.rushing.last_questions : results.length;
+  const hasGuess = results.some((r) => r.rapid_guess);
+  const PLOT_PX = 120;
+  return (
+    <Section id="time" title={t.timeTitle}>
+      <p className="mb-3 text-sm text-muted">{t.timeNote}</p>
+      <ul className="mb-3 flex flex-wrap gap-x-4 gap-y-1 text-sm" aria-hidden="true">
+        {(["correct", "wrong", "skipped"] as Outcome[]).map((o) => (
+          <li key={o} className="flex items-center gap-1.5">
+            <span className={`h-3 w-3 rounded-sm ${OUTCOME_FILL[o]}`} />
+            {outcomeLabel(o, t)}
+          </li>
+        ))}
+        {hasGuess && (
+          <li className="flex items-center gap-1.5">
+            <span className="h-2 w-2 rounded-full bg-ink" />
+            {t.timeGuessed}
+          </li>
+        )}
+      </ul>
+      {m.rushing.flagged && (
+        <div className="mb-1 flex" aria-hidden="true">
+          <span style={{ flexGrow: rushedFrom }} />
+          <span className="border-x-2 border-t-2 border-warn px-1 pt-0.5 text-center text-xs font-semibold leading-tight text-warn" style={{ flexGrow: m.rushing.last_questions, flexBasis: 0 }}>
+            {fmt(t.timeRushed, { after: m.rushing.last_mean_time_s, before: m.rushing.early_mean_time_s })}
+          </span>
+        </div>
+      )}
+      <ol className="flex items-end gap-0.5 border-b border-viz-axis" style={{ height: PLOT_PX + 14 }}>
+        {results.map((r) => {
+          const label =
+            fmt(t.timeBarLabel, { n: r.position, seconds: r.time_s, outcome: outcomeLabel(r.outcome, t) }) + (r.rapid_guess ? t.timeBarGuess : "");
+          return (
+            <li key={r.question_id} className="group relative flex h-full flex-1 flex-col items-center justify-end" tabIndex={0} aria-label={label}>
+              <span className="pointer-events-none absolute bottom-full z-10 mb-1 hidden whitespace-nowrap rounded bg-ink px-2 py-1 text-xs text-white group-hover:block group-focus:block">
+                {label}
+              </span>
+              {r.rapid_guess && <span className="mb-1 h-2 w-2 rounded-full bg-ink ring-2 ring-white" />}
+              <span
+                className={`w-full max-w-6 rounded-t ${OUTCOME_FILL[r.outcome]}`}
+                style={{ height: Math.max(3, (PLOT_PX * r.time_s) / max) }}
+              />
+            </li>
+          );
+        })}
+      </ol>
+      <ol className="mt-1 flex gap-0.5 text-center text-xs tabular-nums text-muted" aria-hidden="true">
+        {results.map((r) => (
+          <li key={r.question_id} className="flex-1 leading-tight">
+            <span className="block font-semibold text-ink">{OUTCOME_GLYPH[r.outcome]}</span>
+            {r.position}
+          </li>
+        ))}
+      </ol>
+    </Section>
+  );
+}
+
+// --------------------------------------------------------------------------- review
+
+const OUTCOME_CHIP: Record<Outcome, string> = {
   correct: "bg-good-soft text-good",
   wrong: "bg-red-100 text-bad",
   skipped: "bg-slate-200 text-muted",
 };
 
-function optionLabel(answer: string): string {
+function optionLetter(answer: string): string {
   return String.fromCharCode(64 + Number(answer));
 }
 
-function Review({ paper, results, t }: { paper: StudentPaper; results: QuestionResult[]; t: Text }) {
+function Review({ paper, results, t }: { paper: StudentPaper; results: QuestionResult[]; t: Labels }) {
   const byId = new Map(paper.questions.map((q) => [q.question_id, q]));
   return (
-    <section aria-labelledby="review-title">
-      <h2 id="review-title" className="text-xl font-bold">
-        {t.review}
-      </h2>
-      <ol className="mt-3 space-y-4">
+    <Section id="review" title={t.reviewTitle}>
+      <ol className="space-y-6">
         {results.map((r) => {
           const q = byId.get(r.question_id);
-          const outcomeText = r.outcome === "correct" ? t.right : r.outcome === "wrong" ? t.wrong : t.skipped;
           return (
-            <li key={r.question_id} className="rounded-xl border border-line bg-white p-3">
+            <li key={r.question_id}>
               <div className="flex flex-wrap items-center gap-2 text-sm">
-                <span className="font-semibold">
-                  {t.question} {r.position}
-                </span>
-                <span className={`rounded-full px-2 py-0.5 font-semibold ${OUTCOME_STYLE[r.outcome]}`}>
-                  {outcomeText} {r.marks > 0 ? `+${r.marks}` : r.marks < 0 ? `−${Math.abs(r.marks)}` : "0"}
+                <span className="font-semibold">{fmt(t.question, { n: r.position })}</span>
+                <span className={`rounded-full px-2 py-0.5 font-semibold ${OUTCOME_CHIP[r.outcome]}`}>
+                  {OUTCOME_GLYPH[r.outcome]} {outcomeLabel(r.outcome, t)} {r.marks > 0 ? `+${r.marks}` : r.marks < 0 ? `−${Math.abs(r.marks)}` : "0"}
                 </span>
                 <span className="text-muted">
-                  {r.time_s} {t.seconds}
-                  {r.rapid_guess && ` · ${t.fast}`}
+                  {fmt(t.seconds, { seconds: r.time_s })}
+                  {r.rapid_guess && ` · ${t.timeGuessed}`}
                 </span>
               </div>
               {q && (
-                <div className="mt-2 text-[0.95rem] leading-relaxed">
+                <div className="mt-2 text-[0.95rem] leading-relaxed" lang="en">
                   <MathText text={q.text} block />
                   {q.diagram_url && (
-                    <img src={q.diagram_url} alt={`Diagram for question ${r.position}`} className="mx-auto mt-2 max-h-48 w-auto max-w-full rounded border border-line" />
+                    <img
+                      src={q.diagram_url}
+                      alt={fmt(t.diagramAlt, { n: r.position })}
+                      className="mx-auto mt-2 max-h-48 w-auto max-w-full rounded border border-line"
+                    />
                   )}
                 </div>
               )}
@@ -338,12 +387,12 @@ function Review({ paper, results, t }: { paper: StudentPaper; results: QuestionR
                           isKey ? "border-good bg-good-soft" : isMine ? "border-bad bg-red-50" : "border-transparent"
                         }`}
                       >
-                        <span className="font-bold">{optionLabel(value)}.</span>
-                        <span className="min-w-0 flex-1 break-words">
+                        <span className="font-bold">{optionLetter(value)}.</span>
+                        <span className="min-w-0 flex-1 break-words" lang="en">
                           <MathText text={opt} />
                         </span>
                         {isKey && <span className="shrink-0 font-semibold text-good">✓ {t.correctAnswer}</span>}
-                        {isMine && !isKey && <span className="shrink-0 font-semibold text-bad">{t.yourAnswer}</span>}
+                        {isMine && !isKey && <span className="shrink-0 font-semibold text-bad">✗ {t.yourAnswer}</span>}
                       </li>
                     );
                   })}
@@ -365,6 +414,6 @@ function Review({ paper, results, t }: { paper: StudentPaper; results: QuestionR
           );
         })}
       </ol>
-    </section>
+    </Section>
   );
 }
