@@ -6,6 +6,9 @@ import { ErrorBox } from "../components/ui";
 const BUTTON =
   "flex min-h-16 w-full items-center justify-between rounded-2xl px-6 py-4 text-lg font-semibold transition-colors";
 
+const LINK =
+  "flex min-h-12 w-full items-center justify-between rounded-xl px-4 text-lg font-semibold text-brand hover:bg-brand-soft";
+
 /** Student demos use their own class, so they never change which questions the teacher's class has seen. */
 const STUDENT_DEMO_CLASS = "student-demo";
 
@@ -41,20 +44,21 @@ export function Landing() {
         exactly where marks were lost.
       </p>
       <nav aria-label="Start" className="mt-10 flex flex-col gap-4">
-        <Link to="/teacher" className={`${BUTTON} bg-brand text-white hover:bg-brand-strong`}>
-          Teacher <span aria-hidden="true">→</span>
+        <Link to="/demo" className={`${BUTTON} bg-brand text-white hover:bg-brand-strong`}>
+          Live demo <span aria-hidden="true">→</span>
         </Link>
-        <button
-          type="button"
-          onClick={startStudentDemo}
-          disabled={busy}
-          className={`${BUTTON} border-2 border-brand bg-white text-brand hover:bg-brand-soft disabled:opacity-60`}
-        >
-          {busy ? "Making a 5-question test…" : "Student demo"} <span aria-hidden="true">→</span>
-        </button>
-        <Link to="/blueprint" className={`${BUTTON} text-brand underline-offset-4 hover:bg-brand-soft hover:underline`}>
-          How the blueprint is made <span aria-hidden="true">→</span>
-        </Link>
+        <p className="-mt-2 text-sm text-muted">Teacher and student side by side. Submit a test on the phone and watch the results appear.</p>
+        <div className="mt-2 flex flex-col gap-1 border-t border-line pt-4">
+          <Link to="/teacher" className={`${LINK} `}>
+            Teacher <span aria-hidden="true">→</span>
+          </Link>
+          <button type="button" onClick={startStudentDemo} disabled={busy} className={`${LINK} text-left disabled:opacity-60`}>
+            {busy ? "Making a 5-question test…" : "Student"} <span aria-hidden="true">→</span>
+          </button>
+          <Link to="/blueprint" className={LINK}>
+            How the blueprint is made <span aria-hidden="true">→</span>
+          </Link>
+        </div>
       </nav>
       {error && (
         <div className="mt-6">

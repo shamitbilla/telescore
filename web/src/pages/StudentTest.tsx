@@ -6,7 +6,7 @@
  * localStorage at once and synced to the API every few seconds, on every move between
  * questions, and when the page is hidden. The API save is idempotent, so resending is safe.
  */
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useParams } from "react-router";
 import { ApiError, api, type StudentPaper, type StudentQuestion } from "../lib/api";
 import { MathText } from "../lib/MathText";
@@ -35,8 +35,18 @@ const NUM_SAVE_DEBOUNCE_MS = 600;
 
 type SyncStatus = "saved" | "saving" | "offline";
 
+/** "/p/:paperId": the student's test, in a phone frame on wide screens and full screen on a phone. */
 export function StudentTest() {
   const { paperId = "" } = useParams();
+  return (
+    <PhoneFrame>
+      <StudentTestScreen paperId={paperId} />
+    </PhoneFrame>
+  );
+}
+
+/** The student's whole flow for one paper, without a frame. /demo puts it inside its own phone. */
+export function StudentTestScreen({ paperId }: { paperId: string }) {
   const [paper, setPaper] = useState<StudentPaper | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [state, setState] = useState<TestState | null>(() => loadTestState(paperId));
@@ -51,14 +61,14 @@ export function StudentTest() {
     if (state) saveTestState(paperId, state);
   }, [paperId, state]);
 
-  let body;
+  let body: ReactNode;
   if (loadError) body = <div className="p-5"><ErrorBox>{loadError}</ErrorBox></div>;
   else if (!paper) body = <Loading label="Loading your test" />;
   else if (!state) body = <NicknameScreen paper={paper} onStarted={setState} />;
   else if (state.submitted) body = <StudentReportView paper={paper} attemptId={state.attemptId} nickname={state.nickname} />;
   else body = <TestScreen paper={paper} state={state} setState={setState} />;
 
-  return <PhoneFrame>{body}</PhoneFrame>;
+  return body;
 }
 
 // --------------------------------------------------------------------------- nickname

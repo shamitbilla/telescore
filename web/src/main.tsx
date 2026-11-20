@@ -9,6 +9,7 @@ import { Loading } from "./components/ui";
 // Each page is its own chunk, so a student's phone downloads only the test page (and KaTeX).
 const Teacher = lazy(() => import("./pages/Teacher").then((m) => ({ default: m.Teacher })));
 const TeacherPaper = lazy(() => import("./pages/TeacherPaper").then((m) => ({ default: m.TeacherPaper })));
+const Demo = lazy(() => import("./pages/Demo").then((m) => ({ default: m.Demo })));
 const StudentTest = lazy(() => import("./pages/StudentTest").then((m) => ({ default: m.StudentTest })));
 const BlueprintExplainer = lazy(() =>
   import("./pages/BlueprintExplainer").then((m) => ({ default: m.BlueprintExplainer })),
@@ -20,6 +21,7 @@ createRoot(document.getElementById("root")!).render(
       <Suspense fallback={<Loading />}>
         <Routes>
           <Route path="/" element={<Landing />} />
+          <Route path="/demo" element={<Demo />} />
           <Route path="/teacher" element={<Teacher />} />
           <Route path="/teacher/papers/:paperId" element={<TeacherPaper />} />
           <Route path="/p/:paperId" element={<StudentTest />} />

@@ -39,6 +39,15 @@ export function saveTestState(paperId: string, state: TestState): void {
   }
 }
 
+/** Forget this device's attempt on a paper (the demo uses it to let another student take the same test). */
+export function clearTestState(paperId: string): void {
+  try {
+    localStorage.removeItem(key(paperId));
+  } catch {
+    /* blocked storage: nothing to clear */
+  }
+}
+
 export const emptyQuestion = (): QuestionState => ({ answer: null, time_ms: 0, answer_changes: 0 });
 
 /**

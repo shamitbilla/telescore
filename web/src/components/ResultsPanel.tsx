@@ -17,6 +17,14 @@ import { ErrorBox } from "./ui";
 
 const POLL_MS = 3000;
 
+interface ResultsPanelProps {
+  paperId: string;
+  /** Poll interval in ms (default 3 s). */
+  pollMs?: number;
+  /** Narrow column (the /demo split screen): the three side cards stack. */
+  compact?: boolean;
+}
+
 /** Diverging accuracy scale: red (few right) -> grey (half) -> blue (most right). */
 const ACCURACY_BINS: { min: number; label: string; cell: string }[] = [
   { min: 80, label: "80% or more", cell: "bg-[#256abf] text-white" },
@@ -40,7 +48,7 @@ function withNicknames(text: string, metrics: ClassMetrics): string {
   });
 }
 
-export function ResultsPanel({ paperId }: { paperId: string }) {
+export function ResultsPanel({ paperId, pollMs = POLL_MS, compact = false }: ResultsPanelProps) {
   const [results, setResults] = useState<PaperResults | null>(null);
   const [paper, setPaper] = useState<StudentPaper | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -57,7 +65,7 @@ export function ResultsPanel({ paperId }: { paperId: string }) {
       } catch (e) {
         if (!cancelled) setError(e instanceof Error ? e.message : String(e));
       }
-      if (!cancelled) timer = window.setTimeout(poll, POLL_MS);
+      if (!cancelled) timer = window.setTimeout(poll, pollMs);
     };
     void poll();
     api.paper(paperId).then((p) => !cancelled && setPaper(p), () => undefined); // only for the hardest question's text
@@ -65,7 +73,7 @@ export function ResultsPanel({ paperId }: { paperId: string }) {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [paperId]);
+  }, [paperId, pollMs]);
 
   return (
     <section aria-labelledby="results-title" className="rounded-2xl border-2 border-line bg-white p-5">
@@ -86,7 +94,7 @@ export function ResultsPanel({ paperId }: { paperId: string }) {
       {results && results.submissions > 0 && (
         <div className="mt-6 min-w-0 space-y-8">
           <Heatmap metrics={results.metrics} />
-          <div className="grid gap-6 lg:grid-cols-3">
+          <div className={compact ? "grid gap-6" : "grid gap-6 lg:grid-cols-3"}>
             <Reteach metrics={results.metrics} />
             <TalkTo metrics={results.metrics} />
             <Hardest metrics={results.metrics} paper={paper} insights={results.insights} />
