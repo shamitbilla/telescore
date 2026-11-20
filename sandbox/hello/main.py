@@ -1,5 +1,5 @@
-"""Phase 1A/1B smoke test: the smallest FastAPI app, to prove the Cloud Run deploy path
-and one Gemini call both work.
+"""Phase 1A/1B/1C smoke test: the smallest FastAPI app, to prove the Cloud Run deploy path,
+one Gemini call, and a Firestore write and read all work.
 
 The Gemini backend is picked by the GEMINI_BACKEND env var:
 - "api_key" (default): Gemini API with GEMINI_API_KEY, which Cloud Run injects from
@@ -8,11 +8,15 @@ The Gemini backend is picked by the GEMINI_BACKEND env var:
 """
 
 import os
+from datetime import datetime, timezone
 
 from fastapi import FastAPI
 from google import genai
+from google.cloud import firestore
 
 PROMPT = "Reply in five words: hello from Gemini"
+SMOKE_COLLECTION = "smoke_tests"
+SMOKE_DOCUMENT = "hello"
 
 app = FastAPI(title="telescore-hello")
 
@@ -54,3 +58,18 @@ def gemini() -> dict[str, str]:
     client = get_client()
     response = client.models.generate_content(model=model, contents=PROMPT)
     return {"model": model, "reply": (response.text or "").strip()}
+
+
+@app.get("/db")
+def db() -> dict[str, object]:
+    """Write a test document to Firestore, read it back, and return what was read.
+
+    Uses the (default) database of the project in GOOGLE_CLOUD_PROJECT, with
+    application default credentials. Writes to smoke_tests/hello each time.
+    """
+    client = firestore.Client(project=os.environ["GOOGLE_CLOUD_PROJECT"])
+    ref = client.collection(SMOKE_COLLECTION).document(SMOKE_DOCUMENT)
+    written = {"message": "hello from Cloud Run", "written_at": datetime.now(timezone.utc).isoformat()}
+    ref.set(written)
+    read_back = ref.get().to_dict()
+    return {"path": ref.path, "written": written, "read_back": read_back, "match": read_back == written}
