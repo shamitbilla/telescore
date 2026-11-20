@@ -1,9 +1,12 @@
 """Blueprint map: the treemap layout, grouping, "Others", question counts and the page text."""
 
+import re
+
 import pytest
 
 from telescore.core.models import Blueprint
 from telescore.engine.blueprint_map import (
+    short_name,
     GROUP_OF_UNIT,
     GROUPS,
     MAP_HEIGHT,
@@ -146,4 +149,36 @@ def test_validation_line_is_honest_when_the_model_is_not_better(blueprint: Bluep
 
 
 def test_questions_label() -> None:
-    assert [questions_label(n) for n in (0, 1, 3)] == ["fewer than one question", "about 1 question", "about 3 questions"]
+    assert [questions_label(n) for n in (0, 1, 3)] == ["may not appear", "about 1 question", "about 3 questions"]
+
+
+def _shown_count(label: str) -> int:
+    """The number a reader sees in a block's label: "about 3 questions" -> 3, "may not appear" -> 0."""
+    if label == "may not appear":
+        return 0
+    match = re.fullmatch(r"about (\d+) questions?", label)
+    assert match, label
+    return int(match.group(1))
+
+
+def test_visible_counts_add_up_to_25_including_others(page) -> None:  # type: ignore[no-untyped-def]
+    assert all(t.label for t in page.tiles)  # every block has a count to show
+    assert sum(_shown_count(t.label) for t in page.tiles) == 25
+    assert any(t.id == OTHERS_ID for t in page.tiles)
+
+
+def test_a_block_that_rounds_to_zero_says_it_may_not_appear(blueprint: Blueprint) -> None:
+    """Squeeze one big chapter's expected questions to ~0: its block must say so, and the page still sums to 25."""
+    chapters = list(blueprint.chapters)
+    biggest = max(chapters, key=lambda c: c.weight)
+    squeezed = [c.model_copy(update={"expected_questions": 0.05}) if c is biggest else c for c in chapters]
+    changed = blueprint.model_copy(update={"chapters": squeezed})
+    page = build_blueprint_map(changed, build_blueprint_view(changed))
+    tile = next(t for t in page.tiles if t.id == biggest.unit_id)
+    assert tile.label == "may not appear" and tile.questions == 0
+    assert sum(_shown_count(t.label) for t in page.tiles) == 25
+
+
+def test_short_names_only_shorten_the_longest_word(page) -> None:  # type: ignore[no-untyped-def]
+    assert short_name("Electromagnetic Waves") == "EM Waves" and short_name("Optics") == "Optics"
+    assert all(t.short_name for t in page.tiles)

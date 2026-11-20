@@ -43,6 +43,7 @@ export function Demo() {
         blueprint.chapters.map((c) => c.unit_id),
         DEMO_QUESTIONS,
         newDemoClass(),
+        true,
       );
       setStudentRun(0);
       setParams({ paper: made.paper.paper_id });

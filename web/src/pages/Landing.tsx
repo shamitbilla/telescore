@@ -27,6 +27,7 @@ export function Landing() {
         blueprint.chapters.map((c) => c.unit_id),
         5,
         STUDENT_DEMO_CLASS,
+        true,
       );
       navigate(made.student_url);
     } catch (e) {

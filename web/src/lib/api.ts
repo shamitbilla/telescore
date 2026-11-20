@@ -332,8 +332,14 @@ async function request<T>(method: string, path: string, body?: unknown, keepaliv
 export const api = {
   blueprint: () => request<BlueprintView>("GET", "/api/blueprint"),
   blueprintMap: () => request<BlueprintMap>("GET", "/api/blueprint/map"),
-  makePaper: (unit_ids: string[], n: number, class_id?: string) =>
-    request<PaperCreated>("POST", "/api/papers", class_id ? { unit_ids, n, class_id } : { unit_ids, n }),
+  /** `noDiagrams` leaves out questions with a diagram (the demo uses it: the bank's diagrams are watermarked). */
+  makePaper: (unit_ids: string[], n: number, class_id?: string, noDiagrams = false) =>
+    request<PaperCreated>("POST", "/api/papers", {
+      unit_ids,
+      n,
+      ...(class_id ? { class_id } : {}),
+      ...(noDiagrams ? { exclude_diagrams: true } : {}),
+    }),
   paper: (paperId: string) => request<StudentPaper>("GET", `/api/papers/${encodeURIComponent(paperId)}`),
   startAttempt: (paperId: string, nickname: string) =>
     request<{ attempt_id: string; paper_id: string; nickname: string }>(
@@ -358,6 +364,7 @@ export const api = {
 export interface MapTile {
   id: string;
   name: string;
+  short_name: string;
   group: string;
   rect: { x: number; y: number; w: number; h: number };
   questions: number;

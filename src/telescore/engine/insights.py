@@ -102,10 +102,7 @@ def student_insights(metrics: StudentMetrics, class_view: ClassMetrics, lang: La
         class_size=comparison.class_size,
         rank=comparison.rank,
         rank_text=_say("insight.rank", lang, rank_label=ordinal(comparison.rank, lang), class_size=comparison.class_size),
-        average_text=_say(
-            "insight.average", lang,
-            class_mean_score=comparison.class_mean_score, max_score=comparison.max_score, score=comparison.score,
-        ),  # fmt: skip
+        average_text=_say("insight.average", lang, class_mean_score=comparison.class_mean_score, max_score=comparison.max_score),
         style_text=style_text,
         chapters=comparison.chapters,
         questions=[

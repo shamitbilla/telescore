@@ -109,6 +109,7 @@ class MapTile(BaseModel):
 
     id: str  # unit id, or "others"
     name: str
+    short_name: str  # what the block shows: long words shortened (EM) so words never need breaking
     group: str  # a key of GROUPS, or "others"
     rect: Rect
     questions: int
@@ -128,10 +129,18 @@ class BlueprintMap(BaseModel):
     footnote: str
 
 
+SHORT_WORDS = {"Electromagnetic": "EM"}  # words too long for a narrow block
+
+
+def short_name(name: str) -> str:
+    """The block's display name: "Electromagnetic Waves" -> "EM Waves". The full name stays in the card."""
+    return " ".join(SHORT_WORDS.get(word, word) for word in name.split())
+
+
 def questions_label(n: int) -> str:
-    """"about 3 questions"; below one: "fewer than one question"."""
+    """"about 3 questions"; a block that rounds to none: "may not appear"."""
     if n <= 0:
-        return "fewer than one question"
+        return "may not appear"
     return f"about {n} question" + ("" if n == 1 else "s")
 
 
@@ -207,7 +216,7 @@ def build_blueprint_map(blueprint: Blueprint, view: BlueprintView) -> BlueprintM
             name, sentences = views[block_id].name, _chapter_sentences(views[block_id], n)
         tiles.append(
             MapTile(
-                id=block_id, name=name, group=group, rect=placed[block_id], questions=n,
+                id=block_id, name=name, short_name=short_name(name), group=group, rect=placed[block_id], questions=n,
                 label=questions_label(n), order=len(tiles), sentences=sentences,
             )
         )  # fmt: skip

@@ -7,7 +7,7 @@
  * how it was made, in three lines. The layout and every sentence come from the API
  * (engine/blueprint_map.py), so nothing here computes a number.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, type BlueprintMap, type MapTile } from "../lib/api";
 import { ErrorBox, TopBar } from "../components/ui";
 
@@ -84,22 +84,65 @@ export function BlueprintExplainer() {
   );
 }
 
+/** Widest word in a name, in characters: the font is sized so that word fits the block (words are never broken). */
+function longestWord(text: string): number {
+  return Math.max(...text.split(/\s+/).map((w) => w.length));
+}
+
+const MAX_FONT_PX = 12.8;
+/** Below this size text is not readable; the block then shows only its count (tap for the name and details). */
+const MIN_FONT_PX = 6.5;
+const PAD_PX = 12;
+const EM_PER_CHAR = 0.62; // bold sans-serif, average
+const EM2_PER_CHAR = 0.95; // area one character needs, with line gaps and ragged wrapping
+
+/**
+ * The largest font size at which the name and the count fit the block: the longest word must fit the
+ * width (words are never broken) and all the text must fit the area. Pure, so it can be reasoned about.
+ */
+export function fitFontPx(width: number, height: number, name: string, label: string): number {
+  const w = Math.max(0, width - PAD_PX);
+  const h = Math.max(0, height - PAD_PX);
+  const byWidth = w / (Math.max(longestWord(name), longestWord(label)) * EM_PER_CHAR);
+  const byArea = Math.sqrt((w * h) / ((name.length + label.length * 0.88) * EM2_PER_CHAR));
+  return Math.min(MAX_FONT_PX, byWidth, byArea);
+}
+
 function Tile({ tile, selected, onToggle }: { tile: MapTile; selected: boolean; onToggle: () => void }) {
   const { x, y, w, h } = tile.rect;
+  const box = useRef<HTMLDivElement>(null);
+  const [font, setFont] = useState<number | null>(null);
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const measure = () => setFont(fitFontPx(el.clientWidth, el.clientHeight, tile.short_name, tile.label));
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [tile.short_name, tile.label]);
+  const countOnly = font !== null && font < MIN_FONT_PX;
+  const count = tile.label === "may not appear" ? "0" : String(tile.questions);
   return (
-    <div className="absolute p-[1.5px]" style={{ left: `${x}%`, top: `${y}%`, width: `${w}%`, height: `${h}%` }}>
+    <div ref={box} className="absolute p-[1.5px]" style={{ left: `${x}%`, top: `${y}%`, width: `${w}%`, height: `${h}%` }}>
       <button
         type="button"
         onClick={onToggle}
         aria-pressed={selected}
         aria-label={`${tile.name}: ${tile.label}`}
-        style={{ animationDelay: `${tile.order * STAGGER_MS}ms` }}
-        className={`tile-in @container flex h-full w-full flex-col items-start justify-start overflow-hidden rounded-md p-1.5 text-left sm:p-2 text-ink transition-[transform,box-shadow] duration-150 hover:shadow-md active:scale-[0.98] ${GROUP_FILL[tile.group] ?? GROUP_FILL.others} ${
-          selected ? "ring-2 ring-brand ring-offset-1" : ""
-        }`}
+        style={{ animationDelay: `${tile.order * STAGGER_MS}ms`, fontSize: countOnly ? "0.8rem" : `${font ?? 8}px` }}
+        className={`tile-in flex h-full w-full flex-col overflow-hidden rounded-md p-1.5 text-ink transition-[transform,box-shadow] duration-150 hover:shadow-md active:scale-[0.98] sm:p-2 ${
+          countOnly ? "items-center justify-center text-center font-bold" : "items-start justify-start text-left leading-[1.15]"
+        } ${GROUP_FILL[tile.group] ?? GROUP_FILL.others} ${selected ? "ring-2 ring-brand ring-offset-1" : ""}`}
       >
-        <span className="line-clamp-4 shrink-0 hyphens-auto [overflow-wrap:anywhere] text-[0.62rem] font-semibold leading-[1.15] sm:text-[0.8rem]">{tile.name}</span>
-        <span className="mt-0.5 hidden text-[0.7rem] leading-tight text-ink/70 @min-[6.5rem]:block">{tile.label}</span>
+        {countOnly ? (
+          <span aria-hidden="true">{count}</span>
+        ) : (
+          <>
+            <span className="shrink-0 font-semibold">{tile.short_name}</span>
+            <span className="mt-0.5 shrink-0 text-[0.88em] text-ink/70">{tile.label}</span>
+          </>
+        )}
       </button>
     </div>
   );

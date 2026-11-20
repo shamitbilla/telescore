@@ -288,7 +288,7 @@ function ScoreSpread({ insights }: { insights: ClassInsights }) {
         {bins.map((b) => (
           <li
             key={b.low}
-            className="flex h-full max-w-16 flex-1 flex-col items-center justify-end"
+            className="flex h-full max-w-20 flex-1 flex-col items-center justify-end"
             aria-label={`${b.low} to ${b.high} marks: ${b.students} ${b.students === 1 ? "student" : "students"}`}
           >
             <span className="text-xs font-semibold tabular-nums" aria-hidden="true">
@@ -298,10 +298,10 @@ function ScoreSpread({ insights }: { insights: ClassInsights }) {
           </li>
         ))}
       </ol>
-      <ol className="mt-1 flex gap-1 text-xs tabular-nums text-muted" aria-hidden="true">
+      <ol className="mt-1 flex gap-1 text-[0.65rem] tabular-nums text-muted sm:text-xs" aria-hidden="true">
         {bins.map((b) => (
-          <li key={b.low} className="max-w-16 flex-1 text-center">
-            {b.low}
+          <li key={b.low} className="max-w-20 flex-1 text-center leading-tight">
+            {b.low} to {b.high}
           </li>
         ))}
       </ol>

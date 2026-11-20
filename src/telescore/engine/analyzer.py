@@ -1052,7 +1052,7 @@ def analyze_class(
             rapid_guesses_wrong=m.guessing.rapid_guesses_wrong,
             marks_lost_fast_wrong=m.marks_lost_fast_wrong,
             marks_lost_rushing=m.marks_lost_rushing,
-            guessing_flagged=m.guessing.flagged,
+            guessing_flagged=m.guessing.flagged and m.marks_lost_fast_wrong > 0,  # a flag that cost nothing is not worth a talk
             rushing_flagged=m.rushing.flagged and m.marks_lost_rushing > 0,  # a flag that cost nothing is not worth a talk
         )
         for i, (s, m) in enumerate(zip(submissions, metrics), start=1)

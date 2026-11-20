@@ -432,7 +432,7 @@ function McqOptions({
               aria-label={`Option ${String.fromCharCode(65 + i)}: ${plainMath(opt)}`}
               onClick={() => onAnswer(value)}
               className={`flex min-h-14 items-start gap-3 rounded-xl border-2 px-4 py-3 text-left text-base transition-colors ${
-                chosen ? "border-brand bg-brand-soft" : "border-line bg-white hover:border-slate-400"
+                chosen ? "border-brand bg-brand-soft ring-2 ring-brand" : "border-line bg-white hover:border-slate-400"
               }`}
             >
               <span

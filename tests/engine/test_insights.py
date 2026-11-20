@@ -152,7 +152,7 @@ def test_student_insight_sentences_in_both_languages(blueprint: Blueprint) -> No
     en = student_insights(me, view)
     assert en is not None
     assert en.rank_text == "You ranked 2nd of 3 in this test."
-    assert en.average_text == "Class average: 8.7 out of 20. You scored 11."
+    assert en.average_text == "Class average: 8.7 out of 20."  # the student's own score is in the headline, once
     assert en.questions[0].text == "67% of the class got this right."
     mr = student_insights(me, view, Language.MR)
     assert mr is not None and re.search(r"[ऀ-ॿ]", mr.rank_text)

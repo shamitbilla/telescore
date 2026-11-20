@@ -71,6 +71,10 @@ class PaperRequest(BaseModel):
     n: int = Field(default=DEFAULT_QUESTION_COUNT, ge=1, le=MAX_QUESTION_COUNT)
     class_id: str = Field(default=DEFAULT_CLASS_ID, min_length=1, max_length=64, description="Optional")
     seed: int | None = Field(default=None, description="Reuse a seed to rebuild the same paper")
+    exclude_diagrams: bool = Field(
+        default=False,
+        description="Leave out questions that have a diagram (the bank's diagrams carry a third-party watermark; the demo uses this)",
+    )
 
 
 class PaperQuestionSummary(BaseModel):
@@ -197,7 +201,7 @@ def create_paper(body: PaperRequest, state: State) -> PaperCreated:
     """Build a paper from the ticked units, avoiding questions this class has seen."""
     paper = make_paper(
         blueprint=state.blueprint,
-        bank=state.bank,
+        bank=[q for q in state.bank if not (body.exclude_diagrams and q.has_diagram)],
         unit_ids=body.unit_ids,
         n=body.n,
         class_id=body.class_id,

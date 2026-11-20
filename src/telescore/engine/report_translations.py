@@ -241,8 +241,8 @@ TEMPLATES: dict[str, dict[Language, str]] = {
         MR: "या टेस्टमध्ये {class_size} पैकी तुमचा क्रमांक {rank_label} आहे.",
     },
     "insight.average": {
-        EN: "Class average: {class_mean_score} out of {max_score}. You scored {score}.",
-        MR: "वर्गाची सरासरी: {max_score} पैकी {class_mean_score}. तुम्हाला {score} गुण मिळाले.",
+        EN: "Class average: {class_mean_score} out of {max_score}.",
+        MR: "वर्गाची सरासरी: {max_score} पैकी {class_mean_score}.",
     },
     "insight.style.student": {
         EN: "Your {style_label} questions lost the most marks: {style_marks_lost} of the {marks_lost} you lost.",

@@ -125,3 +125,15 @@ def test_blueprint_map_endpoint(client) -> None:  # type: ignore[no-untyped-def]
     assert sum(t["questions"] for t in body["tiles"]) == 25
     assert all(set(t["rect"]) == {"x", "y", "w", "h"} and t["sentences"] for t in body["tiles"])
     assert "avg_error" not in str(body) and "range" not in body
+
+
+def test_exclude_diagrams_leaves_out_every_question_with_a_diagram(client, bank) -> None:  # type: ignore[no-untyped-def]
+    with_diagram = {q.id for q in bank if q.has_diagram}
+    assert with_diagram  # the fixtures have some, so this test means something
+    units = client.get("/api/blueprint").json()["chapters"]
+    all_units = [c["unit_id"] for c in units]
+    for n in (5, 10):
+        body = client.post("/api/papers", json={"unit_ids": all_units, "n": n, "exclude_diagrams": True, "class_id": f"nd-{n}"}).json()
+        assert body["paper"]["question_ids"] and not set(body["paper"]["question_ids"]) & with_diagram
+        shown = client.get(f"/api/papers/{body['paper']['paper_id']}").json()["questions"]
+        assert all(q["diagram_url"] is None for q in shown)

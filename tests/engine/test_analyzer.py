@@ -358,3 +358,15 @@ def test_rushing_that_cost_no_marks_is_not_flagged_in_the_class_view(blueprint: 
     assert m.rushing.flagged and m.marks_lost_rushing == 0
     c = analyze_class(PAPER, [sub], BANK, blueprint)
     assert c.rushers == [] and not c.students[0].rushing_flagged and c.students[0].guessing_flagged
+
+
+def test_fast_guessing_that_cost_no_marks_is_not_flagged_in_the_class_view(blueprint: Blueprint) -> None:
+    # Two very fast answers, both right: detected as fast guesses, but nothing was lost.
+    sub = submission("g", [("c", 2), ("c", 2), ("c", 60), ("c", 60), ("c", 60)])
+    m = analyze(sub, blueprint=blueprint, predict=False)
+    assert m.guessing.flagged and m.marks_lost_fast_wrong == 0
+    c = analyze_class(PAPER, [sub], BANK, blueprint)
+    assert c.guessers == [] and not c.students[0].guessing_flagged
+    # One fast wrong answer is enough to flag when guessing was detected.
+    costly = submission("h", [("w", 2), ("c", 2), ("c", 60), ("c", 60), ("c", 60)])
+    assert analyze_class(PAPER, [costly], BANK, blueprint).guessers == ["Student 1"]
