@@ -49,6 +49,7 @@ class Settings:
     diagrams_dir: Path
     diagram_backend: DiagramBackend
     diagrams_bucket: str
+    web_dir: Path
 
 
 def _env(name: str, default: str) -> str:
@@ -74,6 +75,7 @@ def load_settings() -> Settings:
         diagrams_dir=Path(_env("TELESCORE_DIAGRAMS_DIR", str(data_dir / "diagrams"))),
         diagram_backend=DiagramBackend(_env("TELESCORE_DIAGRAMS", DiagramBackend.LOCAL.value)),
         diagrams_bucket=_env("TELESCORE_DIAGRAMS_BUCKET", "telescore-diagrams-buildathon"),
+        web_dir=Path(_env("TELESCORE_WEB_DIR", "web/dist")),
     )
 
 

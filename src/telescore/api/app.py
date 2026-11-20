@@ -7,6 +7,8 @@ Run locally against Firestore and the bucket (after scripts/seed_reference_data.
 Run locally with no cloud at all (in-memory store, filled from the data files at startup):
     TELESCORE_DATA_DIR=tests/fixtures uvicorn --factory telescore.api.app:create_app
 
+The built frontend (web/dist, see TELESCORE_WEB_DIR) is served at every non-/api path.
+
 Questions and the active blueprint are read from the Store once at startup and cached.
 Missing or invalid reference data stops the app with a clear error.
 """
@@ -18,6 +20,7 @@ from fastapi.responses import JSONResponse
 
 from telescore.api.routes import router
 from telescore.api.state import AppState
+from telescore.api.web import mount_web_app
 from telescore.core.config import Settings, StoreBackend, get_settings
 from telescore.core.errors import ConflictError, InvalidRequestError, NotFoundError, TelescoreError
 from telescore.storage.base import Store
@@ -72,4 +75,7 @@ def create_app(
     app.include_router(router)
     for error_type in ERROR_STATUS:
         app.add_exception_handler(error_type, _handle_domain_error)
+    # Registered last so /api routes always win over the frontend's catch-all.
+    if not mount_web_app(app, settings.web_dir):
+        logger.info("No built frontend at %s; serving the API only", settings.web_dir)
     return app

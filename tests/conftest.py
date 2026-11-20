@@ -40,6 +40,7 @@ def settings() -> Settings:
         diagrams_dir=FIXTURES / "diagrams",
         store_backend=StoreBackend.MEMORY,
         diagram_backend=DiagramBackend.LOCAL,
+        web_dir=FIXTURES / "no-web-build",  # API-only; tests/api/test_web.py builds its own
     )
 
 
